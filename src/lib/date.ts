@@ -28,3 +28,46 @@ export function daysBetween(from: string, to: string): number {
 export function closestPreviousDate(current: string, availableDates: string[]): string | undefined {
   return [...new Set(availableDates)].filter((date) => date < current).sort().at(-1)
 }
+
+const isRealDate = (year: number, month: number, day: number) => {
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+}
+
+/** Reads a date typed as dd/mm/yyyy (also dd-mm-yyyy, dd.mm.yy or ddmmyyyy) into yyyy-mm-dd; null when it is not a real date. */
+export function parseVietnameseDate(text: string): string | null {
+  const trimmed = text.trim()
+  let match = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/.exec(trimmed)
+  if (!match) match = /^(\d{2})(\d{2})(\d{4}|\d{2})$/.exec(trimmed)
+  if (!match) return null
+  const day = Number(match[1]), month = Number(match[2])
+  const year = match[3].length === 2 ? 2000 + Number(match[3]) : Number(match[3])
+  if (year < 1900 || !isRealDate(year, month, day)) return null
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
+/** yyyy-mm-dd to dd/mm/yyyy for a text field; empty for anything else. */
+export function toVietnameseDateText(value: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : ''
+}
+
+/** Adds the slashes while someone types only digits, so 05112026 shows as 05/11/2026. */
+export function maskDateTyping(text: string): string {
+  if (/[^\d]/.test(text.replace(/\//g, ''))) return text
+  const digits = text.replace(/\D/g, '').slice(0, 8)
+  if (digits.length <= 2) return digits
+  if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`
+}
+
+/** Calendar cells for a month, weeks starting Monday; null pads the days before the 1st and after the last day. */
+export function monthGrid(year: number, month: number): (string | null)[] {
+  const first = new Date(Date.UTC(year, month - 1, 1))
+  const lead = (first.getUTCDay() + 6) % 7
+  const days = new Date(Date.UTC(year, month, 0)).getUTCDate()
+  const cells: (string | null)[] = Array(lead).fill(null)
+  for (let day = 1; day <= days; day++) cells.push(`${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`)
+  while (cells.length % 7) cells.push(null)
+  return cells
+}
