@@ -1,4 +1,5 @@
 import { PACKAGING_TYPE_LABELS, PRODUCT_GROUP_LABELS, defaultPackaging, lotQuantityInPacks, normalizeProduct, parsePackagingType, parseProductGroup, validatePackaging } from '../domain/product'
+import { validateShelfLifeDays } from '../domain/shelfLife'
 import type { ComparedProduct, DateRecord, Product } from '../types'
 
 type Cell = string | number | boolean
@@ -50,7 +51,7 @@ async function downloadRows(rows: Row[], name: string, type: 'csv' | 'xlsx') {
 export function exportProducts(products: Product[], type: 'csv' | 'xlsx') {
   return downloadRows(products.map((item) => {
     const product = normalizeProduct(item)
-    return { 'Mã sản phẩm': product.productCode, 'Tên sản phẩm': product.productName, 'Tên tiếng Việt': product.vietnameseName, 'Nhóm hàng': PRODUCT_GROUP_LABELS[product.productGroup], 'Kiểu quy cách': PACKAGING_TYPE_LABELS[product.packaging.type], 'Gói/thùng': product.packaging.packsPerCarton ?? '', 'Túi/thùng': product.packaging.bagsPerCarton ?? '', 'Gói/túi': product.packaging.packsPerBag ?? '', 'Túi/rổ': product.packaging.bagsPerBasket ?? '', 'Túi/hộp': product.packaging.bagsPerBox ?? '', 'Gói/hộp': product.packaging.packsPerBox ?? '', 'Ghi chú quy cách': product.packaging.note, 'Từ khóa': product.aliases.join(', '), 'Hoạt động': product.active ? 'Có' : 'Không' }
+    return { 'Mã sản phẩm': product.productCode, 'Tên sản phẩm': product.productName, 'Tên tiếng Việt': product.vietnameseName, 'Nhóm hàng': PRODUCT_GROUP_LABELS[product.productGroup], 'Kiểu quy cách': PACKAGING_TYPE_LABELS[product.packaging.type], 'Gói/thùng': product.packaging.packsPerCarton ?? '', 'Túi/thùng': product.packaging.bagsPerCarton ?? '', 'Gói/túi': product.packaging.packsPerBag ?? '', 'Túi/rổ': product.packaging.bagsPerBasket ?? '', 'Túi/hộp': product.packaging.bagsPerBox ?? '', 'Gói/hộp': product.packaging.packsPerBox ?? '', 'Ghi chú quy cách': product.packaging.note, 'Từ khóa': product.aliases.join(', '), 'Hoạt động': product.active ? 'Có' : 'Không', 'HSD (ngày)': product.shelfLifeDays ?? '' }
   }), 'danh-muc-san-pham', type)
 }
 
@@ -74,10 +75,11 @@ export async function downloadProductTemplate() {
     { header: 'Ghi chú quy cách', key: 'packagingNote', width: 30 },
     { header: 'Từ khóa', key: 'aliases', width: 34 },
     { header: 'Hoạt động', key: 'active', width: 16 },
+    { header: 'HSD (ngày)', key: 'shelfLifeDays', width: 14 },
   ]
   sheet.addRows([
-    { productCode: 'SP001', productName: 'Carton only product', vietnameseName: 'Sản phẩm chỉ tính thùng', productGroup: 'Hàng thường', packagingType: 'Chỉ thùng', packagingNote: 'Không quy đổi ra gói', aliases: 'thùng, hàng thường', active: 'Có' },
-    { productCode: 'SP002', productName: 'Chilled product', vietnameseName: 'Sản phẩm chill', productGroup: 'Hàng chill', packagingType: 'Rổ → túi → gói', bagsPerBasket: 6, packsPerBag: 10, packagingNote: 'Bảo quản mát', aliases: 'chill, mát', active: 'Có' },
+    { productCode: 'SP001', productName: 'Carton only product', vietnameseName: 'Sản phẩm chỉ tính thùng', productGroup: 'Hàng thường', packagingType: 'Chỉ thùng', packagingNote: 'Không quy đổi ra gói', aliases: 'thùng, hàng thường', active: 'Có', shelfLifeDays: 180 },
+    { productCode: 'SP002', productName: 'Chilled product', vietnameseName: 'Sản phẩm chill', productGroup: 'Hàng chill', packagingType: 'Rổ → túi → gói', bagsPerBasket: 6, packsPerBag: 10, packagingNote: 'Bảo quản mát', aliases: 'chill, mát', active: 'Có', shelfLifeDays: 45 },
     { productCode: 'SP003', productName: 'Frozen product', vietnameseName: 'Sản phẩm đông lạnh', productGroup: 'Hàng đông lạnh', packagingType: 'Thùng → gói', packsPerCarton: 20, aliases: 'đông, thùng', active: 'Có' },
     { productCode: 'SP004', productName: 'Sterilized sausage bags', vietnameseName: 'Xúc xích hộp túi gói', productGroup: 'Xúc xích tiệt trùng', packagingType: 'Hộp → túi → gói', bagsPerBox: 4, packsPerBag: 8, aliases: 'xúc xích, tiệt trùng', active: 'Có' },
     { productCode: 'SP005', productName: 'Sterilized sausage packs', vietnameseName: 'Xúc xích hộp gói', productGroup: 'Xúc xích tiệt trùng', packagingType: 'Hộp → gói', packsPerBox: 24, aliases: 'xúc xích, hộp', active: 'Có' },
@@ -87,7 +89,7 @@ export async function downloadProductTemplate() {
   header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F766E' } }
   header.alignment = { vertical: 'middle' }
   header.height = 24
-  sheet.autoFilter = 'A1:N6'
+  sheet.autoFilter = 'A1:O6'
   sheet.getColumn(1).numFmt = '@'
   for (let row = 2; row <= 500; row++) {
     sheet.getCell(`D${row}`).dataValidation = { type: 'list', allowBlank: true, formulae: ['"Hàng thường,Hàng chill,Xúc xích tiệt trùng,Hàng đông lạnh"'] }
@@ -108,6 +110,7 @@ export async function downloadProductTemplate() {
     ['Ghi chú quy cách', 'Không bắt buộc. Ví dụ: gói 500g, thùng 2 lớp.'],
     ['Từ khóa', 'Không bắt buộc. Nhiều từ khóa cách nhau bằng dấu phẩy hoặc dấu chấm phẩy.'],
     ['Hoạt động', 'Nhập Có hoặc Không. Để trống được hiểu là Có.'],
+    ['HSD (ngày)', 'Không bắt buộc. Số ngày hạn sử dụng (số nguyên lớn hơn 0), dùng để hiện % date tham khảo. Để trống thì giữ nguyên HSD đang có của mã.'],
     ['Lưu ý', 'Giữ nguyên tên các cột ở dòng đầu. Xóa năm dòng mẫu trước khi nhập dữ liệu thật.'],
   ])
   guide.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } }
@@ -191,7 +194,9 @@ export async function parseProductFile(file: File): Promise<ParsedProduct[]> {
     const packaging = rawPackaging
     const duplicate = seen.has(code); seen.add(code)
     const packagingError = validatePackaging(packaging)[0]
-    const error = !code ? `Dòng ${index + 2}: thiếu mã sản phẩm` : duplicate ? `Dòng ${index + 2}: mã trùng trong tệp` : packagingError ? `Dòng ${index + 2}: ${packagingError}` : undefined
+    const shelfLifeDays = toOptionalNumber(row['HSD (ngày)'] ?? row.shelfLifeDays)
+    const shelfLifeError = validateShelfLifeDays(shelfLifeDays)
+    const error = !code ? `Dòng ${index + 2}: thiếu mã sản phẩm` : duplicate ? `Dòng ${index + 2}: mã trùng trong tệp` : packagingError ? `Dòng ${index + 2}: ${packagingError}` : shelfLifeError ? `Dòng ${index + 2}: ${shelfLifeError}` : undefined
     const warnings = [
       !productName ? 'thiếu tên sản phẩm' : '',
       !vietnameseName ? 'thiếu tên tiếng Việt' : '',
@@ -199,6 +204,6 @@ export async function parseProductFile(file: File): Promise<ParsedProduct[]> {
       rawPackagingType && !packagingType ? 'kiểu quy cách không nhận diện, đã dùng Chỉ thùng' : '',
     ].filter(Boolean)
     const warning = warnings.length ? `Dòng ${index + 2}: ${warnings.join('; ')}` : undefined
-    return { id: code.toLowerCase().replace(/[^a-z0-9_-]/g, '-'), productCode: code, productName, vietnameseName, productGroup: resolvedGroup, packaging, aliases: toText(row['Từ khóa'] ?? row.aliases).split(/[,;]/).map((value) => value.trim()).filter(Boolean), active: !['không', 'false', '0'].includes(toText(row['Hoạt động'] ?? row.active ?? 'có').toLowerCase()), error, warning }
+    return { id: code.toLowerCase().replace(/[^a-z0-9_-]/g, '-'), productCode: code, productName, vietnameseName, productGroup: resolvedGroup, packaging, shelfLifeDays, aliases: toText(row['Từ khóa'] ?? row.aliases).split(/[,;]/).map((value) => value.trim()).filter(Boolean), active: !['không', 'false', '0'].includes(toText(row['Hoạt động'] ?? row.active ?? 'có').toLowerCase()), error, warning }
   })
 }

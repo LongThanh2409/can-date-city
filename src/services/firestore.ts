@@ -38,6 +38,11 @@ export async function saveProduct(product: Omit<Product, 'createdAt' | 'updatedA
   await setDoc(ref, { ...clean(product), createdAt: existing.data()?.createdAt ?? serverTimestamp(), updatedAt: serverTimestamp() }, { merge: true })
 }
 
+/** Sets only the shelf life of one product, e.g. from the estimate shown while entering lots. */
+export async function updateProductShelfLife(id: string, shelfLifeDays: number): Promise<void> {
+  await setDoc(doc(db, 'products', id), { shelfLifeDays, updatedAt: serverTimestamp() }, { merge: true })
+}
+
 export async function deleteProduct(id: string): Promise<void> {
   const used = await getDocs(query(collection(db, 'dateRecords'), where('productId', '==', id)))
   if (!used.empty) throw new Error('Sản phẩm đã có dữ liệu cận date và không thể xóa. Hãy chuyển sang trạng thái ngừng hoạt động.')
@@ -121,7 +126,8 @@ export async function importProducts(products: Omit<Product, 'createdAt' | 'upda
   })
 }
 
-export async function bulkUpdateProducts(ids: string[], updates: Pick<Product, 'productGroup' | 'packaging'>): Promise<void> {
+/** Only the fields present in `updates` change; `shelfLifeDays: null` clears the shelf life. */
+export async function bulkUpdateProducts(ids: string[], updates: Partial<Pick<Product, 'productGroup' | 'packaging' | 'shelfLifeDays'>>): Promise<void> {
   await commitChunks(ids, (batch, id) => batch.set(doc(db, 'products', id), { ...clean(updates), updatedAt: serverTimestamp() }, { merge: true }))
 }
 

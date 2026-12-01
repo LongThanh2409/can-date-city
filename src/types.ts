@@ -31,6 +31,8 @@ export interface Product {
   aliases: string[]
   productGroup: ProductGroup
   packaging: ProductPackaging
+  /** Shelf life in days, used to show a reference % date when lots are entered. Null when cleared in the form. */
+  shelfLifeDays?: number | null
   active: boolean
   createdAt?: Timestamp
   updatedAt?: Timestamp
