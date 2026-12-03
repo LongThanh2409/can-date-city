@@ -2,6 +2,7 @@ import type { Content, ContentText, TableCell, TableCellProperties, TDocumentDef
 import { analyzeSaleNote, type SaleNoteRun } from '../domain/noteEmphasis'
 import { lotQuantityInPacks, packagingSummary, PRODUCT_GROUP_LABELS } from '../domain/product'
 import { formatDate } from './date'
+import { HIDDEN_FROM_SALE_LABEL } from '../domain/saleVisibility'
 import type { ComparedProduct, Product } from '../types'
 
 export type NearDateReportLot = {
@@ -19,6 +20,8 @@ export type NearDateReportProduct = {
   saleNote: string
   /** Admin reminder; only filled when an admin exports. */
   adminNote?: string
+  /** Hidden from Sale accounts: printed in its own run at the end of the sheet, shaded. */
+  hiddenFromSale?: boolean
   isNewDate: boolean
   lots: NearDateReportLot[]
 }
@@ -94,6 +97,24 @@ const OPTIMIZED_PAGE_MARGINS: [number, number, number, number] = [10, 12, 10, 15
 const OPTIMIZED_PAGE_RESERVE = 2
 const MIN_AUTO_LAYOUT_SCALE = 0.78
 const PRODUCT_GROUP_ORDER = ['Hàng đông lạnh', 'Hàng chill', 'Xúc xích tiệt trùng', 'Hàng thường']
+// Products hidden from Sale are shaded on the sheet: violet in colour, mid grey so it still shows in black and white.
+const HIDDEN_FILL = 'EDE9FE'
+const HIDDEN_FILL_MONO = 'D4D4D4'
+const HIDDEN_INK = '5B21B6'
+
+function hiddenFill(item: NearDateReportProduct, monochrome: boolean, fallback = 'FFFFFF') {
+  return item.hiddenFromSale ? (monochrome ? HIDDEN_FILL_MONO : HIDDEN_FILL) : fallback
+}
+
+/** The label in the group column. Hidden products form their own runs, so they never merge with the same group shown to Sale. */
+export function reportGroupLabel(item: NearDateReportProduct) {
+  return item.hiddenFromSale ? `${HIDDEN_FROM_SALE_LABEL}\n${item.productGroup}` : item.productGroup
+}
+
+function reportSummary(report: NearDateReportProduct[]) {
+  const hidden = report.filter((item) => item.hiddenFromSale).length
+  return `  •  ${report.length} mã  •  ${report.reduce((sum, item) => sum + item.lots.length, 0)} dòng NSX${hidden ? `  •  ${hidden} mã ẩn với Sale (cuối phiếu)` : ''}`
+}
 
 function reportTuningFactors(tuning: ReportTuning = DEFAULT_REPORT_TUNING) {
   const densityLevel = Math.max(-2, Math.min(2, Math.round(tuning.densityLevel)))
@@ -113,18 +134,19 @@ function groupOrder(label: string) {
   return index < 0 ? PRODUCT_GROUP_ORDER.length : index
 }
 
+// Products hidden from Sale go last, after every group, so they sit together at the end of the sheet.
 function sortedReportByGroup(report: NearDateReportProduct[]) {
-  return report.map((item,index)=>({item,index})).sort((left,right)=>groupOrder(left.item.productGroup)-groupOrder(right.item.productGroup)||left.index-right.index).map(({item})=>item)
+  return report.map((item,index)=>({item,index})).sort((left,right)=>Number(Boolean(left.item.hiddenFromSale))-Number(Boolean(right.item.hiddenFromSale))||groupOrder(left.item.productGroup)-groupOrder(right.item.productGroup)||left.index-right.index).map(({item})=>item)
 }
 
 function groupRowSpans(segments: ReportSegment[]) {
   const spans = new Map<number,number>()
   let offset = 0
   while (offset < segments.length) {
-    const label = segments[offset].item.productGroup
+    const label = reportGroupLabel(segments[offset].item)
     let end = offset
     let rows = 0
-    while (end < segments.length && segments[end].item.productGroup === label) {
+    while (end < segments.length && reportGroupLabel(segments[end].item) === label) {
       rows += segments[end].lots.length
       end += 1
     }
@@ -178,7 +200,7 @@ function loadPdfMake() {
 
 // The date is returned on its own so it can be printed larger: sheets of consecutive days must be told apart at a glance.
 function optimizedTitleParts(report: NearDateReportProduct[], date: string) {
-  return { label: 'DANH SÁCH HÀNG CẬN DATE  •  ', date: formatDate(date), summary: `  •  ${report.length} mã  •  ${report.reduce((sum, item) => sum + item.lots.length, 0)} dòng NSX` }
+  return { label: 'DANH SÁCH HÀNG CẬN DATE  •  ', date: formatDate(date), summary: reportSummary(report) }
 }
 
 function optimizedPdfCells(printMode: ReportPrintMode, tuning: ReportTuning, autoScale: number, emphasis: ReportEmphasis) {
@@ -222,13 +244,13 @@ function optimizedPdfCells(printMode: ReportPrintMode, tuning: ReportTuning, aut
       paddingTop: () => 0,
       paddingBottom: () => 0,
     },
-    name: (item: NearDateReportProduct, continued: boolean, rowSpan: number) => pdfCell([{text:`${item.vietnameseName || item.productName || 'Chưa bổ sung tên'}${continued?' (tiếp)':''}`,bold:emphasized(emphasis,item,'productCode')||emphasized(emphasis,item,'productName'),color:monochrome?'#000000':`#${BRAND}`,fontSize:font(8.8)}],{rowSpan,alignment:'left',fillColor:'#FFFFFF',lineHeight,margin:textMargin}),
+    name: (item: NearDateReportProduct, continued: boolean, rowSpan: number) => pdfCell([...(item.hiddenFromSale?[{text:`■ ${HIDDEN_FROM_SALE_LABEL}\n`,bold:true,color:monochrome?'#000000':`#${HIDDEN_INK}`,fontSize:font(6.8)}]:[]),{text:`${item.vietnameseName || item.productName || 'Chưa bổ sung tên'}${continued?' (tiếp)':''}`,bold:emphasized(emphasis,item,'productCode')||emphasized(emphasis,item,'productName'),color:monochrome?'#000000':`#${BRAND}`,fontSize:font(8.8)}],{rowSpan,alignment:'left',fillColor:`#${hiddenFill(item,monochrome)}`,lineHeight,margin:textMargin}),
     isNew: (item: NearDateReportProduct, rowSpan: number) => pdfCell(item.isNewDate?'CÓ':'KHÔNG',{rowSpan,bold:true,color:monochrome?'#000000':`#${BRAND}`,alignment:'center',fontSize:font(7),lineHeight,margin:lotMargin}),
     productionDate: (item: NearDateReportProduct, lot: NearDateReportLot, id?: string) => pdfCell(lot.productionDate?formatDate(lot.productionDate):'—',{id,bold:emphasized(emphasis,item,'productionDate',lot),alignment:'center',fontSize:font(7.5),lineHeight,margin:lotMargin}),
     quantity: (lot: NearDateReportLot) => pdfCell(pdfQuantity(lot.quantityPacks,font(7.7)),{alignment:'center',lineHeight,margin:lotMargin}),
     datePercent: (item: NearDateReportProduct, lot: NearDateReportLot) => pdfCell(lot.productionDate?`${lot.datePercent}%`:'—',{bold:emphasized(emphasis,item,'datePercent',lot),color:monochrome?'#000000':`#${BRAND}`,alignment:'center',fontSize:font(8.5),lineHeight,margin:lotMargin}),
     note: (item: NearDateReportProduct, rowSpan: number) => pdfCell(reportNoteRuns(emphasis,item) as Content,{rowSpan,color:monochrome?'#000000':hasNote(item)?'#422006':`#${MUTED}`,alignment:hasNote(item)?'left':'center',fillColor:hasNote(item)&&!monochrome?`#${NOTE_FILL}`:'#FFFFFF',fontSize:font(7.6),lineHeight,margin:textMargin}),
-    group: (label: string, rowSpan: number, border?: [boolean,boolean,boolean,boolean]) => pdfCell(label,{rowSpan,border,bold:true,alignment:'center',fontSize:font(6.5),lineHeight,margin:lotMargin}),
+    group: (label: string, rowSpan: number, border?: [boolean,boolean,boolean,boolean], item?: NearDateReportProduct) => pdfCell(label,{rowSpan,border,bold:true,alignment:'center',fillColor:item?`#${hiddenFill(item,monochrome)}`:undefined,fontSize:font(6.5),lineHeight,margin:lotMargin}),
     blank: () => pdfCell('', { fontSize: font(6.5), lineHeight, margin: lotMargin }),
   }
 }
@@ -244,7 +266,7 @@ async function measureOptimizedLayout(pdfMake: PdfMake, report: NearDateReportPr
   const segments = reportSegments(report)
   const sampleItem = report[0]
   const sampleLot: NearDateReportLot = { productionDate: '2026-12-31', quantityPacks: 88_888, datePercent: 100 }
-  const groupLabels = [...new Set(segments.map((segment) => segment.item.productGroup))].flatMap((label) => [label, continuedGroupLabel(label)])
+  const groupLabels = [...new Set(segments.map((segment) => reportGroupLabel(segment.item)))].flatMap((label) => [label, continuedGroupLabel(label)])
   const probeRow = (id: string, group = ''): TableCell[] => [cells.blank(), cells.blank(), cells.productionDate(sampleItem,sampleLot,id), cells.quantity(sampleLot), cells.datePercent(sampleItem,sampleLot), cells.blank(), group ? cells.group(group,1) : cells.blank()]
   const body: TableCell[][] = [
     cells.header(),
@@ -278,8 +300,8 @@ async function measureOptimizedLayout(pdfMake: PdfMake, report: NearDateReportPr
   // The group label sits in the first lot row of each group run; a label taller than
   // that row makes the row grow, so the page height includes the difference.
   const pageHeight = (page: ReportSegment[], previousGroup?: string) => page.reduce((height, segment, index) => {
-    const label = segment.item.productGroup
-    const runStart = index === 0 || page[index - 1].item.productGroup !== label
+    const label = reportGroupLabel(segment.item)
+    const runStart = index === 0 || reportGroupLabel(page[index - 1].item) !== label
     if (!runStart) return height + segmentHeight(segment)
     const groupHeight = groupHeights.get(index === 0 && previousGroup === label ? continuedGroupLabel(label) : label) ?? 0
     return height + segmentHeight(segment) + Math.max(0, groupHeight - (segment.lotRowHeight ?? 0) - cells.innerLineWidth)
@@ -288,7 +310,8 @@ async function measureOptimizedLayout(pdfMake: PdfMake, report: NearDateReportPr
   const pages: ReportSegment[][] = []
   let page: ReportSegment[] = []
   measured.forEach((segment) => {
-    const previousGroup = pages.at(-1)?.at(-1)?.item.productGroup
+    const lastOnPreviousPage = pages.at(-1)?.at(-1)
+    const previousGroup = lastOnPreviousPage ? reportGroupLabel(lastOnPreviousPage.item) : undefined
     if (page.length && pageHeight([...page, segment], previousGroup) > available) {
       pages.push(page)
       page = []
@@ -361,6 +384,7 @@ export function prepareNearDateReport(rows: ComparedProduct[], products: Product
       vietnameseName: row.vietnameseName,
       packaging: product ? packagingSummary(product) : 'Chưa bổ sung quy cách',
       productGroup: product ? PRODUCT_GROUP_LABELS[product.productGroup] : 'Chưa phân nhóm',
+      hiddenFromSale: Boolean(row.current.hiddenFromSale),
       saleNote: row.current.saleNote?.trim() ?? '',
       adminNote: includeAdminNote ? row.current.adminNote?.trim() ?? '' : '',
       isNewDate: row.current.isNewDate,
@@ -455,7 +479,7 @@ export async function createNearDateWordBlob(report: NearDateReportProduct[], da
       children: [
         new TextRun({ text: 'Ngày dữ liệu: ', color: MUTED, size: 20, font: 'Arial' }),
         new TextRun({ text: formatDate(date), bold: true, color: monochrome ? '000000' : BRAND, size: 30, font: 'Arial' }),
-        new TextRun({ text: `  •  ${report.length} mã  •  ${report.reduce((sum, item) => sum + item.lots.length, 0)} dòng NSX`, color: MUTED, size: 20, font: 'Arial' }),
+        new TextRun({ text: reportSummary(report), color: MUTED, size: 20, font: 'Arial' }),
       ],
     }),
   ]
@@ -512,8 +536,9 @@ export async function createNearDateWordBlob(report: NearDateReportProduct[], da
         const rowBorder = { top: first ? productBorder : border, bottom: last ? productBorder : border, left: border, right: border, insideHorizontal: border, insideVertical: border }
         const rowCells: InstanceType<typeof TableCell>[] = []
         if (first) rowCells.push(cell([
+          ...(item.hiddenFromSale ? [optimizedParagraph(`■ ${HIDDEN_FROM_SALE_LABEL}`, { bold: true, color: monochrome ? '000000' : HIDDEN_INK, size: 13, keepNext: true })] : []),
           optimizedParagraph(`${item.vietnameseName || item.productName || 'Chưa bổ sung tên'}${continued ? ' (tiếp)' : ''}`, { bold: emphasized(emphasis,item,'productCode')||emphasized(emphasis,item,'productName'), color: monochrome ? '000000' : BRAND, size: 18, keepNext }),
-        ], optimizedWidths[0], { rowSpan: lots.length, verticalAlign: VerticalAlign.TOP, borders: rowBorder, margins: optimizedMargins }))
+        ], optimizedWidths[0], { rowSpan: lots.length, verticalAlign: VerticalAlign.TOP, fill: hiddenFill(item,monochrome), borders: rowBorder, margins: optimizedMargins }))
         if (first) rowCells.push(cell([
           optimizedParagraph(item.isNewDate ? 'CÓ' : 'KHÔNG', { bold: true, color: monochrome ? '000000' : BRAND, size: 13, align: AlignmentType.CENTER, keepNext }),
         ], optimizedWidths[1], { rowSpan: lots.length, borders: rowBorder, margins: optimizedMargins }))
@@ -533,8 +558,8 @@ export async function createNearDateWordBlob(report: NearDateReportProduct[], da
         }))
         const groupSpan = groupSpans.get(segmentIndex)
         if (first && groupSpan) rowCells.push(cell([
-          optimizedParagraph(item.productGroup, { bold: true, size: 12, align: AlignmentType.CENTER }),
-        ], optimizedWidths[6], { rowSpan: groupSpan, borders: rowBorder, margins: optimizedMargins }))
+          optimizedParagraph(reportGroupLabel(item), { bold: true, size: 12, align: AlignmentType.CENTER }),
+        ], optimizedWidths[6], { rowSpan: groupSpan, fill: item.hiddenFromSale ? hiddenFill(item,monochrome) : undefined, borders: rowBorder, margins: optimizedMargins }))
         rows.push(new TableRow({ cantSplit: true, height: { value: rowHeight, rule: HeightRule.ATLEAST }, children: rowCells }))
       })
     })
@@ -573,12 +598,13 @@ export async function createNearDateWordBlob(report: NearDateReportProduct[], da
         const rowCells: InstanceType<typeof TableCell>[] = []
         if (first) {
           const productLines = [
+            ...(item.hiddenFromSale ? [compactParagraph(`■ ${HIDDEN_FROM_SALE_LABEL}`, { bold: true, color: monochrome ? '000000' : HIDDEN_INK, size: 15 })] : []),
             compactParagraph(item.productCode, { bold: emphasized(emphasis,item,'productCode'), color: monochrome ? '000000' : BRAND, size: 21 }),
             compactParagraph(item.vietnameseName || item.productName || 'Chưa bổ sung tên sản phẩm', { bold: emphasized(emphasis,item,'productName'), size: 17 }),
           ]
           productLines.push(compactParagraph(`QC: ${item.packaging}`, { size: 14, color: MUTED }))
-          rowCells.push(cell(productLines, compactWidths[0], { verticalAlign: VerticalAlign.TOP, borders: rowBorder, margins: compactMargins }))
-        } else rowCells.push(cell([compactParagraph('')], compactWidths[0], { borders: rowBorder, margins: compactMargins }))
+          rowCells.push(cell(productLines, compactWidths[0], { verticalAlign: VerticalAlign.TOP, fill: hiddenFill(item,monochrome), borders: rowBorder, margins: compactMargins }))
+        } else rowCells.push(cell([compactParagraph('')], compactWidths[0], { fill: hiddenFill(item,monochrome), borders: rowBorder, margins: compactMargins }))
         if (first) rowCells.push(cell([
           compactParagraph(item.isNewDate ? 'CÓ MỚI' : 'KHÔNG CÓ MỚI', { bold: true, color: monochrome ? '000000' : BRAND, size: 15, align: AlignmentType.CENTER }),
         ], compactWidths[1], { rowSpan: lots.length, verticalAlign: VerticalAlign.CENTER, borders: rowBorder, margins: compactMargins }))
@@ -598,8 +624,8 @@ export async function createNearDateWordBlob(report: NearDateReportProduct[], da
           }))
         } else rowCells.push(cell([compactParagraph('')], compactWidths[5], { borders: rowBorder, margins: compactMargins }))
         if (first) rowCells.push(cell([
-          compactParagraph(item.productGroup, { bold: true, size: 14, align: AlignmentType.CENTER }),
-        ], compactWidths[6], { rowSpan: lots.length, borders: rowBorder, margins: compactMargins }))
+          compactParagraph(reportGroupLabel(item), { bold: true, size: 14, align: AlignmentType.CENTER }),
+        ], compactWidths[6], { rowSpan: lots.length, fill: item.hiddenFromSale ? hiddenFill(item,monochrome) : undefined, borders: rowBorder, margins: compactMargins }))
         else rowCells.push(cell([compactParagraph('')], compactWidths[6], { borders: rowBorder, margins: compactMargins }))
         compactRows.push(new TableRow({ cantSplit: true, keepNext: !last && lots.length <= 8, children: rowCells }))
       })
@@ -618,14 +644,18 @@ export async function createNearDateWordBlob(report: NearDateReportProduct[], da
       `Quy cách: ${item.packaging}`,
       `Nhóm: ${item.productGroup}`,
     ]
+    const headFill = item.hiddenFromSale ? (monochrome ? HIDDEN_FILL_MONO : HIDDEN_INK) : monochrome ? 'FFFFFF' : BRAND
     const rows = [
       new TableRow({
         cantSplit: true,
         tableHeader: true,
         children: [
-          cell([textParagraph(`MÃ: ${item.productCode}`, { bold: emphasized(emphasis,item,'productCode'), color: monochrome ? '000000' : 'FFFFFF', size: monochrome ? 28 : 25, keepNext: true })], codeWidth, { fill: monochrome ? 'FFFFFF' : BRAND }),
-          cell(infoLines.map((line, lineIndex) => textParagraph(line, { bold: lineIndex === 0&&emphasized(emphasis,item,'productName'), color: monochrome ? '000000' : 'FFFFFF', size: lineIndex === 0 ? 22 : 18, keepNext: true })), detailWidth, { fill: monochrome ? 'FFFFFF' : BRAND }),
-          cell([textParagraph(monochrome ? (item.isNewDate ? '[ CÓ MỚI ]' : '[ KHÔNG CÓ MỚI ]') : (item.isNewDate ? 'CÓ MỚI' : 'KHÔNG CÓ MỚI'), { bold: true, color: monochrome ? '000000' : 'FFFFFF', size: monochrome ? 23 : 21, align: AlignmentType.CENTER, keepNext: true })], stateWidth, { fill: monochrome ? 'FFFFFF' : BRAND }),
+          cell([
+            ...(item.hiddenFromSale ? [textParagraph(`■ ${HIDDEN_FROM_SALE_LABEL}`, { bold: true, color: monochrome ? '000000' : 'FFFFFF', size: 18, keepNext: true })] : []),
+            textParagraph(`MÃ: ${item.productCode}`, { bold: emphasized(emphasis,item,'productCode'), color: monochrome ? '000000' : 'FFFFFF', size: monochrome ? 28 : 25, keepNext: true }),
+          ], codeWidth, { fill: headFill }),
+          cell(infoLines.map((line, lineIndex) => textParagraph(line, { bold: lineIndex === 0&&emphasized(emphasis,item,'productName'), color: monochrome ? '000000' : 'FFFFFF', size: lineIndex === 0 ? 22 : 18, keepNext: true })), detailWidth, { fill: headFill }),
+          cell([textParagraph(monochrome ? (item.isNewDate ? '[ CÓ MỚI ]' : '[ KHÔNG CÓ MỚI ]') : (item.isNewDate ? 'CÓ MỚI' : 'KHÔNG CÓ MỚI'), { bold: true, color: monochrome ? '000000' : 'FFFFFF', size: monochrome ? 23 : 21, align: AlignmentType.CENTER, keepNext: true })], stateWidth, { fill: headFill }),
         ],
       }),
       new TableRow({
@@ -709,7 +739,7 @@ export async function createNearDatePdfBlob(report: NearDateReportProduct[], dat
 
   const content: Content[] = layoutMode === 'optimized' ? [] : [
     { text: 'DANH SÁCH HÀNG CẬN DATE', style: 'title' },
-    { text: ['Ngày dữ liệu: ', { text: formatDate(date), bold: true, fontSize: 15, color: monochrome ? '#000000' : `#${BRAND}` }, `  •  ${report.length} mã  •  ${report.reduce((sum, item) => sum + item.lots.length, 0)} dòng NSX`], style: 'summary' },
+    { text: ['Ngày dữ liệu: ', { text: formatDate(date), bold: true, fontSize: 15, color: monochrome ? '#000000' : `#${BRAND}` }, reportSummary(report)], style: 'summary' },
   ]
   if (!report.length) content.push({ text: 'Không có dữ liệu phù hợp để xuất.', alignment: 'center', color: `#${MUTED}`, margin: [0, 40, 0, 0] })
 
@@ -743,9 +773,10 @@ export async function createNearDatePdfBlob(report: NearDateReportProduct[], dat
       segments.forEach(({item,lots,continued,lotRowHeight},segmentIndex)=>{
         // pdfMake mis-sizes rows when several row-span cells need extra height at once, so the
         // group column uses one plain cell per lot row with hidden inner borders to look merged.
-        const runStart = segmentIndex===0||segments[segmentIndex-1].item.productGroup!==item.productGroup
-        const runEnd = segmentIndex===segments.length-1||segments[segmentIndex+1].item.productGroup!==item.productGroup
-        const groupLabel = !runStart ? '' : segmentIndex===0&&previousGroup===item.productGroup ? continuedGroupLabel(item.productGroup) : item.productGroup
+        const label = reportGroupLabel(item)
+        const runStart = segmentIndex===0||reportGroupLabel(segments[segmentIndex-1].item)!==label
+        const runEnd = segmentIndex===segments.length-1||reportGroupLabel(segments[segmentIndex+1].item)!==label
+        const groupLabel = !runStart ? '' : segmentIndex===0&&previousGroup===label ? continuedGroupLabel(label) : label
         lots.forEach((lot,lotIndex)=>{
           const first=lotIndex===0
           body.push([
@@ -755,7 +786,7 @@ export async function createNearDatePdfBlob(report: NearDateReportProduct[], dat
             cells.quantity(lot),
             cells.datePercent(item,lot),
             first?cells.note(item,lots.length):{},
-            cells.group(first?groupLabel:'',1,[true,runStart&&first,true,runEnd&&lotIndex===lots.length-1]),
+            cells.group(first?groupLabel:'',1,[true,runStart&&first,true,runEnd&&lotIndex===lots.length-1],item),
           ])
           rowHeights.push(lotRowHeight ?? 0)
         })
@@ -766,7 +797,8 @@ export async function createNearDatePdfBlob(report: NearDateReportProduct[], dat
       ]
     }
     layout.pages.forEach((panel, index) => {
-      const previousGroup=index>0?layout.pages[index-1][layout.pages[index-1].length-1]?.item.productGroup:undefined
+      const lastOnPreviousPage=index>0?layout.pages[index-1][layout.pages[index-1].length-1]:undefined
+      const previousGroup=lastOnPreviousPage?reportGroupLabel(lastOnPreviousPage.item):undefined
       // The break sits on the panel itself: an empty text node would add a blank line on top.
       content.push({ stack: buildOptimizedPanel(panel,previousGroup), pageBreak: index>0?'before':undefined } as Content)
     })
@@ -779,7 +811,7 @@ export async function createNearDatePdfBlob(report: NearDateReportProduct[], dat
         const continued = offset > 0
         const productCharsPerLine = actualOrientation === 'landscape' ? 34 : 25
         const noteCharsPerLine = actualOrientation === 'landscape' ? 55 : 28
-        const productLineCount = 2
+        const productLineCount = 2 + (item.hiddenFromSale ? 1 : 0)
           + Math.ceil((item.vietnameseName || item.productName || '').length / productCharsPerLine)
           + Math.ceil((4 + item.packaging.length) / productCharsPerLine)
         const noteLineCount = (item.saleNote ? 1 + Math.ceil(item.saleNote.length / noteCharsPerLine) : 1)
@@ -790,10 +822,11 @@ export async function createNearDatePdfBlob(report: NearDateReportProduct[], dat
           const first = lotIndex === 0
           const row: TableCell[] = []
           if (first) row.push(pdfCell([
+            ...(item.hiddenFromSale ? [{ text: `■ ${HIDDEN_FROM_SALE_LABEL}\n`, bold: true, color: monochrome ? '#000000' : `#${HIDDEN_INK}`, fontSize: 7.5 }] : []),
             { text: `${item.productCode}${continued ? ' (tiếp)' : ''}\n`, bold: emphasized(emphasis,item,'productCode'), color: monochrome ? '#000000' : `#${BRAND}`, fontSize: 10 },
             { text: `${item.vietnameseName || item.productName || 'Chưa bổ sung tên sản phẩm'}\n`, bold: emphasized(emphasis,item,'productName'), fontSize: 8.5 },
             { text: `QC: ${item.packaging}`, color: `#${MUTED}`, fontSize: 7 },
-          ], { rowSpan: segment.length, alignment: 'left', fillColor: '#FFFFFF', margin: [5, 4, 5, 4] }))
+          ], { rowSpan: segment.length, alignment: 'left', fillColor: `#${hiddenFill(item,monochrome)}`, margin: [5, 4, 5, 4] }))
           else row.push({})
           if (first) row.push(pdfCell(item.isNewDate ? 'CÓ MỚI' : 'KHÔNG CÓ MỚI', { rowSpan: segment.length, bold: true, color: monochrome ? '#000000' : `#${BRAND}`, alignment: 'center', fontSize: 8, margin: [3, 4, 3, 4] }))
           else row.push({})
@@ -806,7 +839,7 @@ export async function createNearDatePdfBlob(report: NearDateReportProduct[], dat
             { text: reportNoteRuns(emphasis,item), color: monochrome ? '#000000' : '#422006', fontSize: 9 },
           ] : '—', { rowSpan: segment.length, alignment: hasNote(item) ? 'left' : 'center', fillColor: hasNote(item) && !monochrome ? `#${NOTE_FILL}` : '#FFFFFF', margin: [5, 4, 5, 4] }))
           else row.push({})
-          if (first) row.push(pdfCell(item.productGroup, { rowSpan: segment.length, bold: true, alignment: 'center', fontSize: 7, margin: [2, 4, 2, 4] }))
+          if (first) row.push(pdfCell(reportGroupLabel(item), { rowSpan: segment.length, bold: true, alignment: 'center', fillColor: item.hiddenFromSale ? `#${hiddenFill(item,monochrome)}` : undefined, fontSize: 7, margin: [2, 4, 2, 4] }))
           else row.push({})
           return row
         })
@@ -820,11 +853,12 @@ export async function createNearDatePdfBlob(report: NearDateReportProduct[], dat
     })
   } else report.forEach((item) => {
     const details = [item.productName || 'Chưa bổ sung tên sản phẩm', item.vietnameseName || 'Chưa bổ sung tên tiếng Việt', `Nhóm: ${item.productGroup}`, `Quy cách: ${item.packaging}`].join('\n')
+    const headFill = `#${item.hiddenFromSale ? (monochrome ? HIDDEN_FILL_MONO : HIDDEN_INK) : monochrome ? 'FFFFFF' : BRAND}`
     const body: TableCell[][] = [
       [
-        pdfCell(`MÃ: ${item.productCode}`, { bold: emphasized(emphasis,item,'productCode'), color: monochrome ? '#000000' : '#FFFFFF', fillColor: monochrome ? '#FFFFFF' : `#${BRAND}`, fontSize: monochrome ? 13 : 12 }),
-        pdfCell(details, { bold: emphasized(emphasis,item,'productName'), color: monochrome ? '#000000' : '#FFFFFF', fillColor: monochrome ? '#FFFFFF' : `#${BRAND}`, fontSize: 10 }),
-        pdfCell(monochrome ? (item.isNewDate ? '[ CÓ MỚI ]' : '[ KHÔNG CÓ MỚI ]') : (item.isNewDate ? 'CÓ MỚI' : 'KHÔNG CÓ MỚI'), { bold: true, color: monochrome ? '#000000' : '#FFFFFF', fillColor: monochrome ? '#FFFFFF' : `#${BRAND}`, alignment: 'center', fontSize: monochrome ? 11 : 10 }),
+        pdfCell([...(item.hiddenFromSale ? [{ text: `■ ${HIDDEN_FROM_SALE_LABEL}\n`, bold: true, fontSize: 9 }] : []), { text: `MÃ: ${item.productCode}`, bold: emphasized(emphasis,item,'productCode') }], { color: monochrome ? '#000000' : '#FFFFFF', fillColor: headFill, fontSize: monochrome ? 13 : 12 }),
+        pdfCell(details, { bold: emphasized(emphasis,item,'productName'), color: monochrome ? '#000000' : '#FFFFFF', fillColor: headFill, fontSize: 10 }),
+        pdfCell(monochrome ? (item.isNewDate ? '[ CÓ MỚI ]' : '[ KHÔNG CÓ MỚI ]') : (item.isNewDate ? 'CÓ MỚI' : 'KHÔNG CÓ MỚI'), { bold: true, color: monochrome ? '#000000' : '#FFFFFF', fillColor: headFill, alignment: 'center', fontSize: monochrome ? 11 : 10 }),
       ],
       [
         pdfCell([

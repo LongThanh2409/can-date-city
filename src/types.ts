@@ -84,6 +84,8 @@ export interface DateRecord {
   saleNote?: string
   /** Admin-only reminder per product and day; printed in bold under the Sale note as "Ghi chú lưu ý". */
   adminNote?: string
+  /** Set by an admin: Sale accounts do not see this record, but it stays on the table and the printed sheet, set apart at the end. */
+  hiddenFromSale?: boolean
   saleWorkflow?: SaleWorkflow
   lots: Lot[]
   createdAt?: Timestamp

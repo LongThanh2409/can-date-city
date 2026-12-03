@@ -17,6 +17,7 @@ import { initialFactoryView, parseFactoryView, rememberFactoryView, type Factory
 import { PRODUCT_GROUP_LABELS, packagingSummary } from './domain/product'
 import { recordNeedsAttention } from './domain/alerts'
 import { lotWarnings, type LotWarning } from './domain/lotWarnings'
+import { recordsVisibleTo } from './domain/saleVisibility'
 
 const noHistory: DateRecord[] = []
 const emptyFilters: Filters = { query:'', productGroup:'all', newState:'all', productionFrom:'', productionTo:'', percentMin:'', percentMax:'', presence:'all', noteState:'all', warningState:'all' }
@@ -30,7 +31,9 @@ const Nm2Panel = lazy(()=>loadNm2Panel().then((module)=>({default:module.Nm2Pane
 
 function App() {
   const { user, allowed, role, loading, logout } = useAuth()
-  const [products,setProducts]=useState<Product[]>([]), [records,setRecords]=useState<DateRecord[]>([])
+  const [products,setProducts]=useState<Product[]>([]), [allRecords,setRecords]=useState<DateRecord[]>([])
+  // Records an admin hid from Sale are dropped here, so no part of the Sale view (dates, table, export, list check) sees them.
+  const records=useMemo(()=>recordsVisibleTo(allRecords,role),[allRecords,role])
   const [chatDate,setChatDate]=useState(todayVietnam()), [compareDate,setCompareDate]=useState(previousCalendarDay(todayVietnam()))
   const [manualCompare,setManualCompare]=useState(false), [filters,setFilters]=useState(emptyFilters)
   const [drawerProduct,setDrawerProduct]=useState<Product>(), [productsOpen,setProductsOpen]=useState(false), [showFilters,setShowFilters]=useState(false)
@@ -118,6 +121,7 @@ function App() {
     const right=sort==='name'?b.vietnameseName:sort==='status'?b.status:b.productCode
     return left.localeCompare(right,'vi',{numeric:true})*direction
   }),[compared,deferredFilters,sort,descending,productsById,role,showPreviousOnly,warningsByProduct])
+  const hiddenFromSaleCount=useMemo(()=>role==='sale'?0:current.filter((record)=>record.hiddenFromSale).length,[current,role])
   const alertRows=useMemo(()=>current.filter((record)=>recordNeedsAttention(record,todayVietnam())),[current])
   const pageSize=100, totalPages=Math.max(1,Math.ceil(filtered.length/pageSize)), actualPage=Math.min(page,totalPages)
   const displayed=useMemo(()=>filtered.slice((actualPage-1)*pageSize,actualPage*pageSize),[filtered,actualPage])
@@ -142,6 +146,7 @@ function App() {
     catch { setRecords((items)=>items.map((record)=>previousOrders.has(record.id)?{...record,priorityOrder:previousOrders.get(record.id)}:record)); notify('Không thể lưu thứ tự ưu tiên.',true) }
     finally { setReorderBusy(false) }
   },[role,user,reorderBusy,current,notify])
+  const editRecord=useCallback((row: ComparedProduct)=>{const product=productsById.get(row.productId);if(product){setDrawerStartsWithNewLot(false);setDrawerProduct(product)}},[productsById])
   const addLot=useCallback((row: ComparedProduct)=>{const product=productsById.get(row.productId);if(product){setDrawerStartsWithNewLot(true);setDrawerProduct(product)}},[productsById])
   useEffect(()=>setPage(1),[chatDate])
   useEffect(()=>{if(role!=='admin')setShowPreviousOnly(false)},[role])
@@ -175,7 +180,7 @@ function App() {
           <button className="btn-secondary" disabled={!filtered.length} onClick={()=>setReportOpen(true)}><Eye size={16}/>Xem trước &amp; xuất</button>
         </div>
         {role!=='sale'&&showFilters&&<div className="grid grid-cols-2 gap-3 border-b bg-slate-50 p-3 md:grid-cols-5"><div><label className="label">NSX từ</label><input className="input" type="date" value={filters.productionFrom} onChange={e=>{setFilters({...filters,productionFrom:e.target.value});setPage(1)}}/></div><div><label className="label">NSX đến</label><input className="input" type="date" value={filters.productionTo} onChange={e=>{setFilters({...filters,productionTo:e.target.value});setPage(1)}}/></div><div><label className="label">% date từ</label><input className="input" type="number" min="0" max="100" value={filters.percentMin} onChange={e=>{setFilters({...filters,percentMin:e.target.value});setPage(1)}}/></div><div><label className="label">% date đến</label><input className="input" type="number" min="0" max="100" value={filters.percentMax} onChange={e=>{setFilters({...filters,percentMax:e.target.value});setPage(1)}}/></div><div><label className="label">Phạm vi xuất hiện</label><select className="input" value={filters.presence} onChange={e=>{setFilters({...filters,presence:e.target.value as Filters['presence']});setPage(1)}}><option value="all">Cả hai / một ngày</option><option value="one-side">Chỉ một trong hai ngày</option></select></div></div>}
-        <div className="flex items-center justify-between border-b bg-white px-4 py-2 text-xs text-slate-500"><span>Hiển thị {displayed.length}/{filtered.length} mã phù hợp · luôn hiển thị đầy đủ các lô{role==='admin'&&showPreviousOnly&&previousOnlyCount>0?` · đang hiện ${previousOnlyCount} mã hôm qua có, hôm nay không`:''}{role==='admin'&&sort==='priority'?' · Kéo mã sản phẩm để đổi ưu tiên':''}</span><span>{role==='sale'?formatDate(chatDate):`${formatDate(chatDate)} ↔ ${formatDate(compareDate)}`}</span></div>{dataLoading?<TableSkeleton/>:<ComparisonTable rows={displayed} products={products} warningsByProduct={warningsByProduct} historyByProduct={historyByProduct} userId={user.uid} role={role} reorderEnabled={role==='admin'&&sort==='priority'} reorderBusy={reorderBusy} onReorder={reorderRecords} onAddLot={addLot} notify={notify}/>}{totalPages>1&&<div className="flex items-center justify-end gap-2 border-t px-4 py-3"><button className="btn-secondary" disabled={actualPage===1} onClick={()=>setPage(actualPage-1)}>Trang trước</button><span className="text-xs text-slate-500">Trang {actualPage}/{totalPages}</span><button className="btn-secondary" disabled={actualPage===totalPages} onClick={()=>setPage(actualPage+1)}>Trang sau</button></div>}
+        <div className="flex items-center justify-between border-b bg-white px-4 py-2 text-xs text-slate-500"><span>Hiển thị {displayed.length}/{filtered.length} mã phù hợp · luôn hiển thị đầy đủ các lô{role==='admin'&&showPreviousOnly&&previousOnlyCount>0?` · đang hiện ${previousOnlyCount} mã hôm qua có, hôm nay không`:''}{role==='admin'&&sort==='priority'?' · Kéo mã sản phẩm để đổi ưu tiên':''}{hiddenFromSaleCount>0&&<span className="ml-2 rounded bg-violet-600 px-1.5 py-0.5 font-bold text-white">{hiddenFromSaleCount} mã ẩn với Sale</span>}</span><span>{role==='sale'?formatDate(chatDate):`${formatDate(chatDate)} ↔ ${formatDate(compareDate)}`}</span></div>{dataLoading?<TableSkeleton/>:<ComparisonTable rows={displayed} products={products} warningsByProduct={warningsByProduct} userId={user.uid} role={role} reorderEnabled={role==='admin'&&sort==='priority'} reorderBusy={reorderBusy} onReorder={reorderRecords} onAddLot={addLot} onEdit={editRecord} notify={notify}/>}{totalPages>1&&<div className="flex items-center justify-end gap-2 border-t px-4 py-3"><button className="btn-secondary" disabled={actualPage===1} onClick={()=>setPage(actualPage-1)}>Trang trước</button><span className="text-xs text-slate-500">Trang {actualPage}/{totalPages}</span><button className="btn-secondary" disabled={actualPage===totalPages} onClick={()=>setPage(actualPage+1)}>Trang sau</button></div>}
       </section>
       </div>
     </main>

@@ -30,6 +30,7 @@ export function ReportExportDialog({ rows, products, date, includeAdminNote = fa
   const report = useMemo(() => prepareNearDateReport(rows, products, includeAdminNote), [rows, products, includeAdminNote])
   const emphasis = useMemo(() => reportAutoEmphasis(report), [report])
   const lotCount = useMemo(() => report.reduce((sum, item) => sum + item.lots.length, 0), [report])
+  const hiddenCount = useMemo(() => report.filter((item) => item.hiddenFromSale).length, [report])
   const actualOrientation = useMemo(() => resolveReportOrientation(report, orientation, layoutMode), [report, orientation, layoutMode])
   const tuning = useMemo<ReportTuning>(()=>({densityLevel,fontLevel}),[densityLevel,fontLevel])
   const [estimatedPageCount,setEstimatedPageCount]=useState<number>()
@@ -102,6 +103,7 @@ export function ReportExportDialog({ rows, products, date, includeAdminNote = fa
         <div className="min-w-64 flex-1">
           <h2 id="report-export-title" className="text-lg font-bold text-slate-900">Xem trước và xuất báo cáo</h2>
           <p className="mt-0.5 text-xs text-slate-500">Ngày {formatDate(date)} · {report.length} mã · {lotCount} dòng NSX</p>
+          {hiddenCount>0&&<p className="mt-1 inline-block rounded bg-violet-600 px-2 py-0.5 text-xs font-bold text-white">{hiddenCount} mã ẩn với Sale · in riêng ở cuối phiếu, tô nền</p>}
         </div>
         <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1" aria-label="Bố cục báo cáo">
           <button type="button" aria-pressed={layoutMode === 'optimized'} className={`h-10 rounded-lg px-3 text-sm font-semibold transition ${layoutMode === 'optimized' ? 'bg-white text-brand-700 shadow-sm ring-1 ring-slate-200' : 'text-slate-600 hover:text-slate-900'}`} onClick={() => setLayoutMode('optimized')}>Tối ưu A4</button>

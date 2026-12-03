@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { createNearDatePdfBlob, createNearDateWordBlob, estimateOptimizedPageCount, prepareNearDateReport, reportAutoEmphasis, reportEmphasisKey, reportNoteRuns, resolveReportOrientation } from './reportExport'
+import { createNearDatePdfBlob, createNearDateWordBlob, estimateOptimizedPageCount, prepareNearDateReport, reportAutoEmphasis, reportEmphasisKey, reportGroupLabel, reportNoteRuns, resolveReportOrientation } from './reportExport'
 import type { NearDateReportProduct } from './reportExport'
 import type { ComparedProduct, DateRecord, Product } from '../types'
 
@@ -82,6 +82,24 @@ describe('prepareNearDateReport', () => {
     const files = await Promise.all((['optimized','compact','detailed'] as const).flatMap((layout) => [
       createNearDateWordBlob(report, '2026-10-22', 'portrait', 'monochrome', layout),
       createNearDatePdfBlob(report, '2026-10-22', 'portrait', 'color', layout),
+    ]))
+    files.forEach((file) => expect(file.size).toBeGreaterThan(5_000))
+  }, 20_000)
+
+  it('xếp mã ẩn với Sale thành nhóm riêng ở cuối phiếu', () => {
+    const hiddenRow = { ...row, key:'hidden', productId:'sp-2', productCode:'SP002', current: { ...current, id:'h', productId:'sp-2', productCode:'SP002', hiddenFromSale:true } }
+    const report = prepareNearDateReport([hiddenRow, row], [product, { ...product, id:'sp-2', productCode:'SP002' }])
+    expect(report.map((item) => item.productCode)).toEqual(['SP001','SP002'])
+    expect(report[1].hiddenFromSale).toBe(true)
+    expect(reportGroupLabel(report[0])).toBe('Hàng thường')
+    expect(reportGroupLabel(report[1])).toBe('ẨN VỚI SALE\nHàng thường')
+  })
+
+  it('tạo được Word và PDF có mã ẩn với Sale ở mọi bố cục', async () => {
+    const report = prepareNearDateReport([row, { ...row, key:'hidden', current: { ...current, hiddenFromSale:true } }], [product])
+    const files = await Promise.all((['optimized','compact','detailed'] as const).flatMap((layout) => [
+      createNearDateWordBlob(report, '2026-10-22', 'portrait', 'color', layout),
+      createNearDatePdfBlob(report, '2026-10-22', 'portrait', 'monochrome', layout),
     ]))
     files.forEach((file) => expect(file.size).toBeGreaterThan(5_000))
   }, 20_000)

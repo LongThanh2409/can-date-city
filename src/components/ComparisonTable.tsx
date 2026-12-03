@@ -1,13 +1,13 @@
-import { Check, ChevronDown, GripVertical, PackageX, Pencil, Plus, Save, SearchX, Trash2, X } from 'lucide-react'
+import { ChevronDown, EyeOff, GripVertical, PackageX, Pencil, Plus, Save, SearchX, Trash2 } from 'lucide-react'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { lotWarnings, type LotWarning } from '../domain/lotWarnings'
+import type { LotWarning } from '../domain/lotWarnings'
 import { validateLots } from '../domain/validation'
 import { lotQuantityInPacks, packagingSummary, quantityBreakdownFromLot } from '../domain/product'
 import { formatDate } from '../lib/date'
+import { HIDDEN_FROM_SALE_LABEL } from '../domain/saleVisibility'
 import { deleteDateRecord, saveDateRecord, updateAdminNote, updateSaleNote } from '../services/firestore'
 import type { ComparedProduct, DateRecord, Lot, Product, UserRole } from '../types'
 
-type InlineEdit = { rowKey: string; lot: Lot; isNewDate: boolean }
 type NoteSaveState = 'dirty' | 'saving' | 'saved' | 'error'
 type NoteStatus = { state: NoteSaveState; savedAt?: Date }
 type NoteField = 'saleNote' | 'adminNote'
@@ -46,6 +46,7 @@ function recordInput(source: DateRecord, userId: string, changes: Partial<Pick<D
     priorityOrder: source.priorityOrder,
     saleNote: changes.saleNote ?? source.saleNote ?? '',
     adminNote: source.adminNote ?? '',
+    hiddenFromSale: Boolean(source.hiddenFromSale),
     saleWorkflow: source.saleWorkflow,
   }
 }
@@ -55,9 +56,7 @@ function PackQuantity({ value }: { value: number | null }) {
   return <>{value}<span className="ml-0.5 text-[10px] font-normal text-slate-400" title="gói">g</span></>
 }
 
-export const ComparisonTable = memo(function ComparisonTable({ rows, products, warningsByProduct, historyByProduct, userId, role, reorderEnabled = false, reorderBusy = false, onReorder, onAddLot, notify }: { rows: ComparedProduct[]; products: Product[]; warningsByProduct: ReadonlyMap<string,LotWarning[]>; historyByProduct: ReadonlyMap<string,DateRecord[]>; userId: string; role: UserRole; reorderEnabled?: boolean; reorderBusy?: boolean; onReorder?: (sourceId: string, targetId: string) => void; onAddLot: (row: ComparedProduct) => void; notify: (message: string, error?: boolean) => void }) {
-  const [editing, setEditing] = useState<InlineEdit>()
-  const [checkedEditLot, setCheckedEditLot] = useState<Lot>()
+export const ComparisonTable = memo(function ComparisonTable({ rows, products, warningsByProduct, userId, role, reorderEnabled = false, reorderBusy = false, onReorder, onAddLot, onEdit, notify }: { rows: ComparedProduct[]; products: Product[]; warningsByProduct: ReadonlyMap<string,LotWarning[]>; userId: string; role: UserRole; reorderEnabled?: boolean; reorderBusy?: boolean; onReorder?: (sourceId: string, targetId: string) => void; onAddLot: (row: ComparedProduct) => void; onEdit: (row: ComparedProduct) => void; notify: (message: string, error?: boolean) => void }) {
   const [noteDrafts, setNoteDrafts] = useState<Record<string,string>>({})
   const [noteStatuses, setNoteStatuses] = useState<Record<string,NoteStatus>>({})
   const [openAdminNotes, setOpenAdminNotes] = useState<Record<string,boolean>>({})
@@ -131,17 +130,11 @@ export const ComparisonTable = memo(function ComparisonTable({ rows, products, w
     setBusy(true)
     try {
       await saveDateRecord({ record: recordInput(row.current,userId,{lots:normalizedLots,isNewDate}), expectedUpdatedAt: row.current.updatedAt?.toDate?.().toISOString(), force })
-      setEditing(undefined)
-      notify('Đã cập nhật trực tiếp trên bảng.')
+      notify('Đã cập nhật trên bảng.')
     } catch (error) {
       if (!force && error instanceof Error && error.message === 'CONFLICT' && confirm('Bản ghi vừa được người khác thay đổi. Bạn vẫn muốn ghi đè?')) await persist(row, lots, isNewDate, true)
       else notify('Không thể cập nhật dữ liệu.', true)
     } finally { setBusy(false) }
-  }
-
-  async function saveInline(row: ComparedProduct) {
-    if (!editing || !row.current) return
-    await persist(row, row.current.lots.map((lot)=>lot.lotId===editing.lot.lotId?editing.lot:lot), editing.isNewDate)
   }
 
   async function saveNote(row: ComparedProduct, field: NoteField, note = noteDraftsRef.current[noteKey(row,field)] ?? savedNote(row,field), manual = false) {
@@ -206,7 +199,7 @@ export const ComparisonTable = memo(function ComparisonTable({ rows, products, w
 
   async function removeCode(row: ComparedProduct) {
     if (!canManageData || !row.current || !confirm(`Xóa toàn bộ mã ${row.productCode} khỏi ngày ${formatDate(row.current.chatDate)}?`)) return
-    try { await deleteDateRecord(row.current.id); if (editing?.rowKey===row.key) setEditing(undefined); notify(`Đã xóa mã ${row.productCode} khỏi ngày đang chọn.`) }
+    try { await deleteDateRecord(row.current.id); notify(`Đã xóa mã ${row.productCode} khỏi ngày đang chọn.`) }
     catch { notify('Không thể xóa mã.', true) }
   }
 
@@ -214,7 +207,7 @@ export const ComparisonTable = memo(function ComparisonTable({ rows, products, w
     if (!canManageData || !row.current) return
     if (row.current.lots.length===1) {
       if (!confirm('Đây là lô cuối cùng. Xóa lô này sẽ xóa luôn mã sản phẩm khỏi ngày đang chọn. Tiếp tục?')) return
-      try { await deleteDateRecord(row.current.id); setEditing(undefined); notify(`Đã xóa lô cuối và mã ${row.productCode}.`) }
+      try { await deleteDateRecord(row.current.id); notify(`Đã xóa lô cuối và mã ${row.productCode}.`) }
       catch { notify('Không thể xóa lô.', true) }
       return
     }
@@ -245,17 +238,16 @@ export const ComparisonTable = memo(function ComparisonTable({ rows, products, w
     const adminNote=noteDrafts[noteKey(row,'adminNote')]??row.current?.adminNote??''
     const adminNoteStatus=noteStatuses[noteKey(row,'adminNote')]
     const noteOpen=role!=='admin'||Boolean(openAdminNotes[row.key])
-    const isEditingProduct=editing?.rowKey===row.key
-    const rowWarnings=!canManageData?[]:isEditingProduct&&editing&&row.current&&checkedEditLot?lotWarnings({chatDate:row.current.chatDate,lots:row.current.lots.map((item)=>item.lotId===checkedEditLot.lotId?checkedEditLot:item),isNewDate:editing.isNewDate,history:historyByProduct.get(row.productId)??[],product}):warningsByProduct.get(row.productId)??[]
+    const hiddenFromSale=role!=='sale'&&Boolean(row.current?.hiddenFromSale)
+    const rowWarnings=canManageData?warningsByProduct.get(row.productId)??[]:[]
     return lots.map((comparedLot,index)=>{
       const lot=comparedLot.current??comparedLot.previous!
-      const isEditing=Boolean(comparedLot.current)&&editing?.rowKey===row.key&&editing.lot.lotId===lot.lotId
-      return <tr key={`${row.key}-${comparedLot.key}`} onDragOver={(event)=>{if(reorderEnabled&&row.current&&draggedRecordId&&draggedRecordId!==row.current.id){event.preventDefault();setDragOverRecordId(row.current.id)}}} onDragLeave={()=>{if(dragOverRecordId===row.current?.id)setDragOverRecordId(undefined)}} onDrop={(event)=>{event.preventDefault();const targetId=row.current?.id;if(reorderEnabled&&draggedRecordId&&targetId&&draggedRecordId!==targetId)onReorder?.(draggedRecordId,targetId);setDraggedRecordId(undefined);setDragOverRecordId(undefined)}} className={`${rowIndex%2===1?'comparison-row-alt':'comparison-row-base'} ${dragOverRecordId===row.current?.id?'outline outline-2 outline-offset-[-2px] outline-brand-500':''} ${!row.current?'bg-amber-50/70':''}`}>
-        {index===0&&<><td rowSpan={lots.length} draggable={reorderEnabled&&Boolean(row.current)&&!reorderBusy} onDragStart={(event)=>{if(!row.current)return;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',row.current.id);setDraggedRecordId(row.current.id)}} onDragEnd={()=>{setDraggedRecordId(undefined);setDragOverRecordId(undefined)}} className={`sticky-col-1 max-w-28 break-all font-bold leading-tight text-brand-700 ${reorderEnabled&&row.current?'cursor-grab active:cursor-grabbing':''}`}><div className="flex items-start gap-1">{reorderEnabled&&row.current&&<GripVertical className="mt-0.5 shrink-0 text-slate-400" size={16}/>}<span>{row.productCode}</span></div>{!row.current&&<span className="mt-2 block rounded bg-amber-200 px-1.5 py-1 text-[10px] font-bold leading-tight text-amber-900">HÔM QUA CÓ · HÔM NAY KHÔNG</span>}{rowWarnings.length>0&&<span className="mt-2 block break-normal rounded bg-amber-100 px-1.5 py-1 text-[10px] font-bold leading-tight text-amber-800">⚠ CẦN KIỂM TRA ({rowWarnings.length})</span>}</td><td rowSpan={lots.length} className="sticky-col-2"><div className="w-44 max-w-44 break-words"><p className="font-semibold leading-snug text-slate-900">{row.productName||'Chưa bổ sung tên sản phẩm'}</p><p className="mt-0.5 text-sm leading-snug text-slate-600">{row.vietnameseName||'Chưa bổ sung tên tiếng Việt'}</p>{product&&<p className="mt-1.5 text-xs font-medium leading-relaxed text-brand-700">Quy cách: {packagingSummary(product)}</p>}</div></td><td rowSpan={lots.length}><div className="space-y-2">{row.current&&<div><p className="mb-1 text-[10px] font-semibold text-slate-400">{formatDate(row.current.chatDate)}</p>{isEditingProduct&&editing?<select className="input min-w-36" value={editing.isNewDate?'new':'normal'} onChange={(event)=>setEditing({...editing,isNewDate:event.target.value==='new'})}><option value="new">CÓ MỚI</option><option value="normal">KHÔNG CÓ MỚI</option></select>:<span className={row.current.isNewDate?'badge badge-blue':'badge'}>{row.current.isNewDate?'CÓ MỚI':'KHÔNG CÓ MỚI'}</span>}</div>}{role!=='sale'&&row.previous&&<div><p className="mb-1 text-[10px] font-semibold text-slate-400">{formatDate(row.previous.chatDate)}</p><span className={row.previous.isNewDate?'badge badge-blue':'badge'}>{row.previous.isNewDate?'CÓ MỚI':'KHÔNG CÓ MỚI'}</span></div>}</div></td></>}
-        <td className="whitespace-nowrap">{isEditing?<input className="input min-w-32" type="date" value={editing!.lot.productionDate} onBlur={()=>setCheckedEditLot(editing!.lot)} onChange={(event)=>setEditing({...editing!,lot:{...editing!.lot,productionDate:event.target.value}})}/>:formatDate(lot.productionDate)}</td>
-        <td className="number-cell whitespace-nowrap">{isEditing?<input className="input w-28" type="number" min="0" step="any" value={editing!.lot.quantity} onBlur={()=>setCheckedEditLot(editing!.lot)} onChange={(event)=>{const quantity=Number(event.target.value);setEditing({...editing!,lot:{...editing!.lot,quantity,unit:'gói',quantityBreakdown:{packs:quantity}}})}}/>:<><PackQuantity value={product?lotQuantityInPacks(lot,product):lot.unit==='gói'?lot.quantity:null}/>{!comparedLot.current&&<span className="ml-1 text-[10px] font-normal text-slate-400">(ngày trước)</span>}</>}</td>
-        <td className="number-cell whitespace-nowrap">{isEditing?<input className="input w-20" type="number" min="0" max="100" step="any" value={editing!.lot.datePercent} onBlur={()=>setCheckedEditLot(editing!.lot)} onChange={(event)=>setEditing({...editing!,lot:{...editing!.lot,datePercent:Number(event.target.value)}})}/>:<>{lot.datePercent}%{!comparedLot.current&&<span className="ml-1 text-[10px] font-normal text-slate-400">(ngày trước)</span>}</>}</td>
-        {canManageData&&<td>{comparedLot.current?<><div className="flex min-w-40 items-center gap-1.5">{isEditing?<><button className="icon-btn text-emerald-700" disabled={busy} onClick={()=>void saveInline(row)} title="Lưu thay đổi" aria-label="Lưu thay đổi"><Check size={16}/></button><button className="icon-btn" disabled={busy} onClick={()=>setEditing(undefined)} title="Hủy sửa" aria-label="Hủy sửa"><X size={16}/></button></>:<>{index===0&&<button className="icon-btn text-brand-700" onClick={()=>onAddLot(row)} title="Thêm lô mới cho mã này" aria-label="Thêm lô mới"><Plus size={16}/></button>}<button className="icon-btn" onClick={()=>{const quantity=product?(lotQuantityInPacks(lot,product)??lot.quantity):lot.quantity;const editedLot={...lot,quantity,unit:'gói',quantityBreakdown:{packs:quantity}};setEditing({rowKey:row.key,lot:editedLot,isNewDate:row.current?.isNewDate??false});setCheckedEditLot(editedLot)}} title="Sửa trực tiếp" aria-label="Sửa lô"><Pencil size={16}/></button><button className="icon-btn text-rose-600" onClick={()=>void removeLot(row,lot)} title="Xóa lô" aria-label="Xóa lô"><Trash2 size={16}/></button>{index===0&&<button className="icon-btn text-rose-700" onClick={()=>void removeCode(row)} title="Xóa toàn bộ mã khỏi ngày đang chọn" aria-label="Xóa toàn bộ mã"><PackageX size={16}/></button>}</>}</div></>:<span className="text-xs text-slate-400">Chỉ có ở ngày trước</span>}</td>}
+      return <tr key={`${row.key}-${comparedLot.key}`} onDragOver={(event)=>{if(reorderEnabled&&row.current&&draggedRecordId&&draggedRecordId!==row.current.id){event.preventDefault();setDragOverRecordId(row.current.id)}}} onDragLeave={()=>{if(dragOverRecordId===row.current?.id)setDragOverRecordId(undefined)}} onDrop={(event)=>{event.preventDefault();const targetId=row.current?.id;if(reorderEnabled&&draggedRecordId&&targetId&&draggedRecordId!==targetId)onReorder?.(draggedRecordId,targetId);setDraggedRecordId(undefined);setDragOverRecordId(undefined)}} className={`${hiddenFromSale?'comparison-row-hidden':rowIndex%2===1?'comparison-row-alt':'comparison-row-base'} ${dragOverRecordId===row.current?.id?'outline outline-2 outline-offset-[-2px] outline-brand-500':''} ${!row.current?'bg-amber-50/70':''}`}>
+        {index===0&&<><td rowSpan={lots.length} draggable={reorderEnabled&&Boolean(row.current)&&!reorderBusy} onDragStart={(event)=>{if(!row.current)return;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',row.current.id);setDraggedRecordId(row.current.id)}} onDragEnd={()=>{setDraggedRecordId(undefined);setDragOverRecordId(undefined)}} className={`sticky-col-1 max-w-28 break-all font-bold leading-tight text-brand-700 ${reorderEnabled&&row.current?'cursor-grab active:cursor-grabbing':''}`}><div className="flex items-start gap-1">{reorderEnabled&&row.current&&<GripVertical className="mt-0.5 shrink-0 text-slate-400" size={16}/>}<span>{row.productCode}</span></div>{hiddenFromSale&&<span className="mt-2 flex items-center gap-1 break-normal rounded bg-violet-600 px-1.5 py-1 text-[10px] font-bold leading-tight text-white" title="Tài khoản Sale không thấy mã này; vẫn in ở cuối phiếu"><EyeOff className="shrink-0" size={12}/>{HIDDEN_FROM_SALE_LABEL}</span>}{!row.current&&<span className="mt-2 block rounded bg-amber-200 px-1.5 py-1 text-[10px] font-bold leading-tight text-amber-900">HÔM QUA CÓ · HÔM NAY KHÔNG</span>}{rowWarnings.length>0&&<span className="mt-2 block break-normal rounded bg-amber-100 px-1.5 py-1 text-[10px] font-bold leading-tight text-amber-800">⚠ CẦN KIỂM TRA ({rowWarnings.length})</span>}</td><td rowSpan={lots.length} className="sticky-col-2"><div className="w-44 max-w-44 break-words"><p className="font-semibold leading-snug text-slate-900">{row.productName||'Chưa bổ sung tên sản phẩm'}</p><p className="mt-0.5 text-sm leading-snug text-slate-600">{row.vietnameseName||'Chưa bổ sung tên tiếng Việt'}</p>{product&&<p className="mt-1.5 text-xs font-medium leading-relaxed text-brand-700">Quy cách: {packagingSummary(product)}</p>}</div></td><td rowSpan={lots.length}><div className="space-y-2">{row.current&&<div><p className="mb-1 text-[10px] font-semibold text-slate-400">{formatDate(row.current.chatDate)}</p><span className={row.current.isNewDate?'badge badge-blue':'badge'}>{row.current.isNewDate?'CÓ MỚI':'KHÔNG CÓ MỚI'}</span></div>}{role!=='sale'&&row.previous&&<div><p className="mb-1 text-[10px] font-semibold text-slate-400">{formatDate(row.previous.chatDate)}</p><span className={row.previous.isNewDate?'badge badge-blue':'badge'}>{row.previous.isNewDate?'CÓ MỚI':'KHÔNG CÓ MỚI'}</span></div>}</div></td></>}
+        <td className="whitespace-nowrap">{formatDate(lot.productionDate)}</td>
+        <td className="number-cell whitespace-nowrap"><PackQuantity value={product?lotQuantityInPacks(lot,product):lot.unit==='gói'?lot.quantity:null}/>{!comparedLot.current&&<span className="ml-1 text-[10px] font-normal text-slate-400">(ngày trước)</span>}</td>
+        <td className="number-cell whitespace-nowrap">{lot.datePercent}%{!comparedLot.current&&<span className="ml-1 text-[10px] font-normal text-slate-400">(ngày trước)</span>}</td>
+        {canManageData&&<td>{comparedLot.current?<><div className="flex min-w-40 items-center gap-1.5"><>{index===0&&<button className="icon-btn text-brand-700" onClick={()=>onAddLot(row)} title="Thêm lô mới cho mã này" aria-label="Thêm lô mới"><Plus size={16}/></button>}<button className="icon-btn" disabled={busy} onClick={()=>onEdit(row)} title="Mở form chỉnh sửa mã này" aria-label="Chỉnh sửa"><Pencil size={16}/></button><button className="icon-btn text-rose-600" onClick={()=>void removeLot(row,lot)} title="Xóa lô" aria-label="Xóa lô"><Trash2 size={16}/></button>{index===0&&<button className="icon-btn text-rose-700" onClick={()=>void removeCode(row)} title="Xóa toàn bộ mã khỏi ngày đang chọn" aria-label="Xóa toàn bộ mã"><PackageX size={16}/></button>}</></div></>:<span className="text-xs text-slate-400">Chỉ có ở ngày trước</span>}</td>}
         {index===0&&<td rowSpan={lots.length} className="w-[26rem] max-w-[26rem] align-top"><div className="w-96 max-w-96 overflow-hidden">{role==='admin'&&row.current&&<button className="btn-secondary h-8 border-violet-200 text-violet-700" type="button" aria-expanded={noteOpen} onClick={()=>setOpenAdminNotes((current)=>({...current,[row.key]:!noteOpen}))}><ChevronDown className={`transition-transform ${noteOpen?'rotate-180':''}`} size={14}/>{noteOpen?'Đóng ghi chú':'Mở ghi chú'}</button>}{canEditSaleNote&&row.current&&noteOpen?<><textarea className={`${role==='admin'?'mt-2 ':''}min-h-20 w-full resize-y break-words rounded-lg border bg-white p-2 text-sm font-semibold text-slate-900 shadow-sm focus:border-violet-500`} value={saleNote} onChange={(event)=>changeNote(row,'saleNote',event.target.value)} onBlur={()=>saveNoteOnBlur(row,'saleNote')} placeholder="Ghi chú Sale cho cả mã…"/><NoteSaveBar status={noteStatus} buttonClassName="border-violet-200 text-violet-700" onSave={()=>void saveNote(row,'saleNote',saleNote,true)}/>{role==='admin'&&<div className="mt-3 border-t border-dashed border-rose-200 pt-3"><label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-rose-700">Ghi chú lưu ý · chỉ Admin · in đậm dưới ghi chú Sale</label><textarea className="min-h-16 w-full resize-y break-words rounded-lg border border-rose-200 bg-rose-50/40 p-2 text-sm font-bold text-rose-950 shadow-sm focus:border-rose-500" value={adminNote} onChange={(event)=>changeNote(row,'adminNote',event.target.value)} onBlur={()=>saveNoteOnBlur(row,'adminNote')} placeholder="Ghi chú lưu ý cho cả mã…"/><NoteSaveBar status={adminNoteStatus} buttonClassName="border-rose-200 text-rose-700" onSave={()=>void saveNote(row,'adminNote',adminNote,true)}/></div>}</>:<p className={`${role==='admin'&&row.current?'mt-2 line-clamp-2 ':''}whitespace-pre-wrap break-words text-sm ${saleNote.trim()?'font-semibold text-slate-800':'text-slate-400'}`}>{saleNote.trim()||'Chưa có ghi chú.'}</p>}{role==='admin'&&row.current&&!noteOpen&&adminNote.trim()&&<p className="mt-1 line-clamp-2 whitespace-pre-wrap break-words text-sm font-bold text-rose-800">Ghi chú lưu ý: {adminNote.trim()}</p>}</div></td>}
       </tr>
     })

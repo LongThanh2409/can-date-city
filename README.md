@@ -30,6 +30,13 @@ Các giả định nghiệp vụ:
 - “Không còn ghi nhận” không có nghĩa là hết hàng. Chỉ số lượng `0` do người dùng nhập mới là số 0 xác nhận.
 - `RETENTION_DAYS = 5` nghĩa là giữ 5 **ngày chát có dữ liệu** gần nhất theo ngày lịch, không phải 5 ngày liên tục.
 
+## Ẩn với Sale
+
+- Trong vùng nhập cận date, admin bật công tắc **Ẩn với Sale** cho từng mã của từng ngày (trường `hiddenFromSale`). Tắt thì mọi thứ như cũ.
+- Khi bật: tài khoản Sale không thấy mã đó (bảng, ngày gần nhất, xuất báo cáo, đối chiếu DS Sale). Admin và người xem vẫn thấy trên bảng, dòng tô tím có nhãn **ẨN VỚI SALE**.
+- Phiếu in/Word/PDF vẫn có các mã này, xếp thành nhóm riêng ở **cuối phiếu**, ô tên và ô nhóm tô nền (tím khi in màu, xám khi in trắng đen), có nhãn **■ ẨN VỚI SALE**.
+- Việc ẩn làm ở giao diện: dữ liệu vẫn được tải về trình duyệt của Sale, Firestore Rules chưa chặn đọc. Sao chép ngày giữ nguyên trạng thái ẩn.
+
 ## Tab Cận date NM2 (nhà máy 2)
 
 - Chỉ lưu **ảnh** cận date của nhà máy 2, không có bảng số liệu, ghi chú hay đối chiếu.

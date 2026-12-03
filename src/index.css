@@ -40,6 +40,10 @@
   .comparison-table .comparison-row-alt td { @apply bg-slate-50; }
   .comparison-table .comparison-row-base:hover td { @apply bg-brand-50; }
   .comparison-table .comparison-row-alt:hover td { @apply bg-brand-50; }
+  /* Hidden from Sale: violet rows with a stripe on the left, so admins spot them at a glance. */
+  .comparison-table .comparison-row-hidden td { @apply bg-violet-50; }
+  .comparison-table .comparison-row-hidden:hover td { @apply bg-violet-100; }
+  .comparison-table .comparison-row-hidden td.sticky-col-1 { @apply border-l-4 border-l-violet-500; }
   .number-cell { @apply font-medium tabular-nums; }
   .menu { @apply invisible absolute right-0 z-30 mt-1 w-48 overflow-hidden rounded-lg border bg-white py-1 opacity-0 shadow-xl transition group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100; }
   .menu button { @apply block w-full px-3 py-2 text-left text-sm hover:bg-slate-50; }
