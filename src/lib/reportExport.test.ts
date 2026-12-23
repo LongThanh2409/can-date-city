@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { createNearDatePdfBlob, createNearDateWordBlob, estimateOptimizedPageCount, prepareNearDateReport, reportAutoEmphasis, reportEmphasisKey, reportGroupLabel, reportNoteRuns, resolveReportOrientation } from './reportExport'
+import { createNearDatePdfBlob, createNearDateWordBlob, estimateOptimizedPageCount, prepareNearDateReport, reportAutoEmphasis, reportEmphasisKey, reportGroupLabel, reportNoteRuns, reportSaleOrders, repeatedSaleOrders } from './reportExport'
 import type { NearDateReportProduct } from './reportExport'
 import type { ComparedProduct, DateRecord, Product } from '../types'
 
@@ -77,12 +77,33 @@ describe('prepareNearDateReport', () => {
     expect(reportNoteRuns([], { ...base, saleNote:'Ưu tiên' })).toEqual([{ text:'Ưu tiên', bold:false }])
   })
 
-  it('tạo được Word và PDF có ghi chú lưu ý ở mọi bố cục', async () => {
-    const report = prepareNearDateReport([{ ...row, current: { ...current, adminNote: 'Dòng 1\nDòng 2' } }], [product], true)
-    const files = await Promise.all((['optimized','compact','detailed'] as const).flatMap((layout) => [
-      createNearDateWordBlob(report, '2026-10-22', 'portrait', 'monochrome', layout),
-      createNearDatePdfBlob(report, '2026-10-22', 'portrait', 'color', layout),
-    ]))
+  it('cho xuống dòng sau dấu + để không cắt đôi mã SO', () => {
+    const base: NearDateReportProduct = { productCode:'A', productName:'', vietnameseName:'', packaging:'', productGroup:'', isNewDate:false, saleNote:'', lots:[] }
+    const item = { ...base, saleNote:'ĐI DATE 58\n(6150G77061+6150G77067+74771)\nAEON + BIGC ĐI FIFO' }
+    const runs = reportNoteRuns(reportAutoEmphasis([item]), item)
+    expect(runs.filter((run) => run.bold).map((run) => run.text)).toEqual(['ĐI DATE 58', '6150G77061+\u200B6150G77067+\u200B74771'])
+    expect(runs.filter((run) => run.saleOrder).map((run) => run.text)).toEqual(['6150G77061+\u200B6150G77067+\u200B74771'])
+    expect(runs.map((run) => run.text).join('').replaceAll('\u200B', '')).toBe(item.saleNote)
+  })
+
+  it('lấy SO theo thứ tự in, viết đủ, giữ SO trùng và chỉ ra SO lặp lại', () => {
+    const base: NearDateReportProduct = { productCode:'A', productName:'', vietnameseName:'', packaging:'', productGroup:'Hàng thường', isNewDate:false, saleNote:'', lots:[] }
+    const saleOrders = reportSaleOrders([
+      { ...base, productCode:'A', saleNote:'BHX 6150G74766+74771+74771 ĐI FIFO' },
+      { ...base, productCode:'B', saleNote:'ĐI FIFO', adminNote:'6150G99999' },
+      { ...base, productCode:'C', productGroup:'Hàng đông lạnh', saleNote:'2554A0586 + 6150G74771 ĐI DATE 60' },
+    ])
+    expect(saleOrders).toEqual(['2554A0586', '6150G74771', '6150G74766', '6150G74771', '6150G74771'])
+    expect(repeatedSaleOrders(saleOrders)).toEqual([{ saleOrder:'6150G74771', count:3 }])
+    expect(repeatedSaleOrders(['2554A0586', '6150G74766'])).toEqual([])
+  })
+
+  it('tạo được Word và PDF có ghi chú lưu ý và SO', async () => {
+    const report = prepareNearDateReport([{ ...row, current: { ...current, saleNote: 'ĐI DATE 58\n(6150G77061+74771)', adminNote: 'Dòng 1\nDòng 2' } }], [product], true)
+    const files = await Promise.all([
+      createNearDateWordBlob(report, '2026-10-22', 'monochrome', undefined, reportAutoEmphasis(report)),
+      createNearDatePdfBlob(report, '2026-10-22', 'color', undefined, reportAutoEmphasis(report)),
+    ])
     files.forEach((file) => expect(file.size).toBeGreaterThan(5_000))
   }, 20_000)
 
@@ -95,12 +116,12 @@ describe('prepareNearDateReport', () => {
     expect(reportGroupLabel(report[1])).toBe('ẨN VỚI SALE\nHàng thường')
   })
 
-  it('tạo được Word và PDF có mã ẩn với Sale ở mọi bố cục', async () => {
+  it('tạo được Word và PDF có mã ẩn với Sale', async () => {
     const report = prepareNearDateReport([row, { ...row, key:'hidden', current: { ...current, hiddenFromSale:true } }], [product])
-    const files = await Promise.all((['optimized','compact','detailed'] as const).flatMap((layout) => [
-      createNearDateWordBlob(report, '2026-10-22', 'portrait', 'color', layout),
-      createNearDatePdfBlob(report, '2026-10-22', 'portrait', 'monochrome', layout),
-    ]))
+    const files = await Promise.all([
+      createNearDateWordBlob(report, '2026-10-22', 'color'),
+      createNearDatePdfBlob(report, '2026-10-22', 'monochrome'),
+    ])
     files.forEach((file) => expect(file.size).toBeGreaterThan(5_000))
   }, 20_000)
 
@@ -127,24 +148,19 @@ describe('prepareNearDateReport', () => {
     expect(grouped.map((item)=>item.productCode)).toEqual(['F01','C01','C02','A01'])
   })
 
-  it('tạo được Word và PDF ở cả bố cục, hướng giấy và chế độ màu', async () => {
+  it('tạo được Word và PDF ở cả bản trắng đen và bản màu', async () => {
     const report = prepareNearDateReport([row], [product])
-    const [wordAuto, pdfAuto, wordLandscape, pdfLandscape, wordCompact, pdfCompact, pdfColor, wordDetailed, pdfDetailed] = await Promise.all([
+    const [wordMonochrome, pdfMonochrome, wordColor, pdfColor] = await Promise.all([
       createNearDateWordBlob(report, '2026-10-22'),
       createNearDatePdfBlob(report, '2026-10-22'),
-      createNearDateWordBlob(report, '2026-10-22', 'landscape'),
-      createNearDatePdfBlob(report, '2026-10-22', 'landscape'),
-      createNearDateWordBlob(report, '2026-10-22', 'portrait', 'monochrome', 'compact'),
-      createNearDatePdfBlob(report, '2026-10-22', 'portrait', 'monochrome', 'compact'),
-      createNearDatePdfBlob(report, '2026-10-22', 'landscape', 'color'),
-      createNearDateWordBlob(report, '2026-10-22', 'landscape', 'monochrome', 'detailed'),
-      createNearDatePdfBlob(report, '2026-10-22', 'landscape', 'monochrome', 'detailed'),
+      createNearDateWordBlob(report, '2026-10-22', 'color'),
+      createNearDatePdfBlob(report, '2026-10-22', 'color'),
     ])
-    for (const word of [wordAuto, wordLandscape, wordCompact, wordDetailed]) {
+    for (const word of [wordMonochrome, wordColor]) {
       expect(word.type).toBe('application/vnd.openxmlformats-officedocument.wordprocessingml.document')
       expect(word.size).toBeGreaterThan(5_000)
     }
-    for (const pdf of [pdfAuto, pdfLandscape, pdfCompact, pdfColor, pdfDetailed]) {
+    for (const pdf of [pdfMonochrome, pdfColor]) {
       expect(pdf.type).toBe('application/pdf')
       expect(pdf.size).toBeGreaterThan(5_000)
     }
@@ -171,18 +187,12 @@ describe('prepareNearDateReport', () => {
       reportEmphasisKey('SP001','saleNote'),
       reportEmphasisKey('SP001','datePercent','2026-10-01',25),
     ]
-    const [wordAuto, pdfAuto, wordLandscape, pdfLandscape, wordPortrait, pdfPortrait, pdfAiEmphasis, pdfThreePageTarget] = await Promise.all([
+    const [wordAuto, pdfAuto, pdfAiEmphasis, pdfThreePageTarget] = await Promise.all([
       createNearDateWordBlob(report, '2026-10-22'),
       createNearDatePdfBlob(report, '2026-10-22'),
-      createNearDateWordBlob(report, '2026-10-22', 'landscape'),
-      createNearDatePdfBlob(report, '2026-10-22', 'landscape'),
-      createNearDateWordBlob(report, '2026-10-22', 'portrait'),
-      createNearDatePdfBlob(report, '2026-10-22', 'portrait'),
-      createNearDatePdfBlob(report, '2026-10-22', 'portrait', 'monochrome', 'optimized', undefined, sampleEmphasis),
-      createNearDatePdfBlob(report, '2026-10-22', 'portrait', 'monochrome', 'optimized', undefined, [], 3),
+      createNearDatePdfBlob(report, '2026-10-22', 'monochrome', undefined, sampleEmphasis),
+      createNearDatePdfBlob(report, '2026-10-22', 'monochrome', undefined, [], 3),
     ])
-    expect(resolveReportOrientation(report, 'auto', 'optimized')).toBe('portrait')
-    expect(resolveReportOrientation(report, 'landscape', 'optimized')).toBe('portrait')
     const defaultPageCount = await estimateOptimizedPageCount(report, '2026-10-22')
     if (fixtureCount <= 40) expect(defaultPageCount).toBeLessThanOrEqual(2)
     expect(pdfPageCount(Buffer.from(await pdfAuto.arrayBuffer()))).toBe(defaultPageCount)
@@ -196,10 +206,6 @@ describe('prepareNearDateReport', () => {
     }
     expect(wordAuto.size).toBeGreaterThan(10_000)
     expect(pdfAuto.size).toBeGreaterThan(10_000)
-    expect(wordLandscape.size).toBeGreaterThan(10_000)
-    expect(pdfLandscape.size).toBeGreaterThan(10_000)
-    expect(wordPortrait.size).toBeGreaterThan(10_000)
-    expect(pdfPortrait.size).toBeGreaterThan(10_000)
     expect(pdfAiEmphasis.size).toBeGreaterThan(10_000)
     expect(pdfThreePageTarget.size).toBeGreaterThan(10_000)
     const output = process.env.REPORT_QA_OUTPUT
@@ -208,10 +214,6 @@ describe('prepareNearDateReport', () => {
       await Promise.all([
         writeFile(`${output}/can-date-toi-uu-tu-dong.docx`, Buffer.from(await wordAuto.arrayBuffer())),
         writeFile(`${output}/can-date-toi-uu-tu-dong.pdf`, Buffer.from(await pdfAuto.arrayBuffer())),
-        writeFile(`${output}/can-date-kho-gon-ngang.docx`, Buffer.from(await wordLandscape.arrayBuffer())),
-        writeFile(`${output}/can-date-kho-gon-ngang.pdf`, Buffer.from(await pdfLandscape.arrayBuffer())),
-        writeFile(`${output}/can-date-kho-gon-doc.docx`, Buffer.from(await wordPortrait.arrayBuffer())),
-        writeFile(`${output}/can-date-kho-gon-doc.pdf`, Buffer.from(await pdfPortrait.arrayBuffer())),
         writeFile(`${output}/can-date-ai-to-dam.pdf`, Buffer.from(await pdfAiEmphasis.arrayBuffer())),
         writeFile(`${output}/can-date-muc-tieu-3-trang.pdf`, Buffer.from(await pdfThreePageTarget.arrayBuffer())),
       ])
@@ -243,7 +245,7 @@ describe('chia trang bố cục tối ưu', () => {
     for (const seed of [3, 15, 25, 28].map((value) => value * 13 + 5)) {
       const { report, tuning, printMode, emphasis } = randomReport(seed)
       const estimated = await estimateOptimizedPageCount(report, '2026-10-22', printMode, tuning, emphasis, 3)
-      const pdf = await createNearDatePdfBlob(report, '2026-10-22', 'portrait', printMode, 'optimized', tuning, emphasis, 3)
+      const pdf = await createNearDatePdfBlob(report, '2026-10-22', printMode, tuning, emphasis, 3)
       expect(pdfPageCount(Buffer.from(await pdf.arrayBuffer())), `seed ${seed}`).toBe(estimated)
     }
   }, 120_000)

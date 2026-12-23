@@ -1,5 +1,5 @@
 import type { Content, ContentText, TableCell, TableCellProperties, TDocumentDefinitions } from 'pdfmake/interfaces'
-import { analyzeSaleNote, type SaleNoteRun } from '../domain/noteEmphasis'
+import { analyzeSaleNote, saleOrderNumbers, type SaleNoteRun } from '../domain/noteEmphasis'
 import { lotQuantityInPacks, packagingSummary, PRODUCT_GROUP_LABELS } from '../domain/product'
 import { formatDate } from './date'
 import { HIDDEN_FROM_SALE_LABEL } from '../domain/saleVisibility'
@@ -26,9 +26,7 @@ export type NearDateReportProduct = {
   lots: NearDateReportLot[]
 }
 
-export type ReportOrientation = 'auto' | 'portrait' | 'landscape'
 export type ReportPrintMode = 'monochrome' | 'color'
-export type ReportLayoutMode = 'optimized' | 'compact' | 'detailed'
 export type ReportTuning = { densityLevel: number; fontLevel: number }
 export type ReportPageTarget = 2 | 3
 export type ReportEmphasisField = 'productCode' | 'productName' | 'saleNote' | 'productionDate' | 'datePercent'
@@ -55,11 +53,32 @@ function hasNote(item: NearDateReportProduct) {
   return Boolean(item.saleNote || item.adminNote)
 }
 
+// "6150G77061+6150G77067" has no break opportunity, so a long SO chain was cut in the middle of
+// an SO. An invisible zero-width space after each "+" before a digit lets the line wrap there instead.
+const BREAK_AFTER_PLUS = /\+(?=\d)/g
+const withLineBreaksAfterPlus = (runs: SaleNoteRun[]) => runs.map((run) => ({ ...run, text: run.text.replace(BREAK_AFTER_PLUS, '+\u200B') }))
+
 // The admin note sits right under the Sale note in the same cell, labelled and fully bold.
 export function reportNoteRuns(emphasis: ReportEmphasis, item: NearDateReportProduct): SaleNoteRun[] {
   const sale = item.saleNote ? saleNoteRuns(emphasis,item) : []
-  if (!item.adminNote) return sale.length ? sale : [{ text:'', bold:false }]
-  return [...sale, { text:`${sale.length ? '\n' : ''}${ADMIN_NOTE_LABEL} ${item.adminNote}`, bold:true }]
+  if (!item.adminNote) return sale.length ? withLineBreaksAfterPlus(sale) : [{ text:'', bold:false }]
+  return withLineBreaksAfterPlus([...sale, { text:`${sale.length ? '\n' : ''}${ADMIN_NOTE_LABEL} ${item.adminNote}`, bold:true }])
+}
+
+/** Every SO in the Sale notes, written out in full, in the order the sheet prints them, repeats kept: one Excel column. */
+export function reportSaleOrders(report: NearDateReportProduct[]) {
+  return sortedReportByGroup(report).flatMap((item) => saleOrderNumbers(item.saleNote))
+}
+
+/** The SOs listed more than once, with how many times, in the order they first appear. */
+export function repeatedSaleOrders(saleOrders: string[]) {
+  const counts = new Map<string, number>()
+  saleOrders.forEach((saleOrder) => counts.set(saleOrder, (counts.get(saleOrder) ?? 0) + 1))
+  return [...counts].filter(([, count]) => count > 1).map(([saleOrder, count]) => ({ saleOrder, count }))
+}
+
+function pdfNoteRuns(runs: SaleNoteRun[]): Content {
+  return runs.map(({ text, bold, saleOrder }) => saleOrder ? { text, bold, color: `#${SALE_ORDER_INK}` } : { text, bold })
 }
 
 export function reportAutoEmphasis(report: NearDateReportProduct[]): ReportEmphasis {
@@ -73,7 +92,6 @@ export function reportAutoEmphasis(report: NearDateReportProduct[]): ReportEmpha
   })
 }
 
-type ResolvedReportOrientation = Exclude<ReportOrientation, 'auto'>
 type ReportSegment = {
   item: NearDateReportProduct
   lots: NearDateReportLot[]
@@ -86,12 +104,14 @@ type PdfMake = typeof import('pdfmake/build/pdfmake')['default']
 const BRAND = '115E59'
 const BRAND_LIGHT = 'CCFBF1'
 const NOTE_FILL = 'FFF7D6'
-const NOTE_INK = '713F12'
+// SOs are printed in dark red on both sheets: it stands out on screen and still prints dark in black and white.
+const SALE_ORDER_INK = 'C00000'
 const BORDER = 'CBD5E1'
 const MUTED = '64748B'
 const A4_WIDTH = 595.28
 const A4_HEIGHT = 841.89
 const OPTIMIZED_PAGE_MARGINS: [number, number, number, number] = [10, 12, 10, 15]
+const PDF_DEFAULT_STYLE = { font: 'Roboto', fontSize: 10, color: '#0F172A', lineHeight: 1.18 }
 // Rows are measured with pdfMake itself, so only a tiny reserve is needed to keep
 // the last row from being pushed onto an extra, almost empty page.
 const OPTIMIZED_PAGE_RESERVE = 2
@@ -176,12 +196,6 @@ function reportSegments(report: NearDateReportProduct[]): ReportSegment[] {
   return result
 }
 
-export function resolveReportOrientation(_report: NearDateReportProduct[], orientation: ReportOrientation, layoutMode: ReportLayoutMode): ResolvedReportOrientation {
-  if (layoutMode === 'optimized') return 'portrait'
-  if (orientation !== 'auto') return orientation
-  return 'portrait'
-}
-
 let pdfMakeLoader: Promise<PdfMake> | undefined
 
 function loadPdfMake() {
@@ -249,7 +263,7 @@ function optimizedPdfCells(printMode: ReportPrintMode, tuning: ReportTuning, aut
     productionDate: (item: NearDateReportProduct, lot: NearDateReportLot, id?: string) => pdfCell(lot.productionDate?formatDate(lot.productionDate):'—',{id,bold:emphasized(emphasis,item,'productionDate',lot),alignment:'center',fontSize:font(7.5),lineHeight,margin:lotMargin}),
     quantity: (lot: NearDateReportLot) => pdfCell(pdfQuantity(lot.quantityPacks,font(7.7)),{alignment:'center',lineHeight,margin:lotMargin}),
     datePercent: (item: NearDateReportProduct, lot: NearDateReportLot) => pdfCell(lot.productionDate?`${lot.datePercent}%`:'—',{bold:emphasized(emphasis,item,'datePercent',lot),color:monochrome?'#000000':`#${BRAND}`,alignment:'center',fontSize:font(8.5),lineHeight,margin:lotMargin}),
-    note: (item: NearDateReportProduct, rowSpan: number) => pdfCell(reportNoteRuns(emphasis,item) as Content,{rowSpan,color:monochrome?'#000000':hasNote(item)?'#422006':`#${MUTED}`,alignment:hasNote(item)?'left':'center',fillColor:hasNote(item)&&!monochrome?`#${NOTE_FILL}`:'#FFFFFF',fontSize:font(7.6),lineHeight,margin:textMargin}),
+    note: (item: NearDateReportProduct, rowSpan: number) => pdfCell(pdfNoteRuns(reportNoteRuns(emphasis,item)),{rowSpan,color:monochrome?'#000000':hasNote(item)?'#422006':`#${MUTED}`,alignment:hasNote(item)?'left':'center',fillColor:hasNote(item)&&!monochrome?`#${NOTE_FILL}`:'#FFFFFF',fontSize:font(7.6),lineHeight,margin:textMargin}),
     group: (label: string, rowSpan: number, border?: [boolean,boolean,boolean,boolean], item?: NearDateReportProduct) => pdfCell(label,{rowSpan,border,bold:true,alignment:'center',fillColor:item?`#${hiddenFill(item,monochrome)}`:undefined,fontSize:font(6.5),lineHeight,margin:lotMargin}),
     blank: () => pdfCell('', { fontSize: font(6.5), lineHeight, margin: lotMargin }),
   }
@@ -279,7 +293,7 @@ async function measureOptimizedLayout(pdfMake: PdfMake, report: NearDateReportPr
   await pdfMake.createPdf({
     pageSize: { width: A4_WIDTH, height: Math.max(A4_HEIGHT, body.length * 160) },
     pageMargins: OPTIMIZED_PAGE_MARGINS,
-    defaultStyle: { font: 'Roboto', fontSize: 10, color: '#0F172A', lineHeight: 1.18 },
+    defaultStyle: PDF_DEFAULT_STYLE,
     content: [cells.title(optimizedTitleParts(report,date)), { table: { widths: cells.widths, body }, layout: cells.layout } as Content],
     pageBreakBefore: (node) => {
       if (node.id && node.startPosition) tops.set(node.id, node.startPosition.top)
@@ -405,7 +419,7 @@ function triggerDownload(blob: Blob, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-export async function createNearDateWordBlob(report: NearDateReportProduct[], date: string, orientation: ReportOrientation = 'auto', printMode: ReportPrintMode = 'monochrome', layoutMode: ReportLayoutMode = 'optimized', tuning: ReportTuning = DEFAULT_REPORT_TUNING, emphasis: ReportEmphasis = [], pageTarget: ReportPageTarget = 2) {
+export async function createNearDateWordBlob(report: NearDateReportProduct[], date: string, printMode: ReportPrintMode = 'monochrome', tuning: ReportTuning = DEFAULT_REPORT_TUNING, emphasis: ReportEmphasis = [], pageTarget: ReportPageTarget = 2) {
   const {
     AlignmentType,
     BorderStyle,
@@ -414,7 +428,6 @@ export async function createNearDateWordBlob(report: NearDateReportProduct[], da
     Header,
     HeightRule,
     PageNumber,
-    PageOrientation,
     Packer,
     Paragraph,
     ShadingType,
@@ -429,32 +442,20 @@ export async function createNearDateWordBlob(report: NearDateReportProduct[], da
 
   report = sortedReportByGroup(report)
   const monochrome = printMode === 'monochrome'
-  const actualOrientation = resolveReportOrientation(report, orientation, layoutMode)
   const border = { style: BorderStyle.SINGLE, size: monochrome ? 8 : 4, color: monochrome ? '000000' : BORDER }
-  const emphasisBorder = { style: BorderStyle.SINGLE, size: 16, color: '000000' }
   const borders = { top: border, bottom: border, left: border, right: border, insideHorizontal: border, insideVertical: border }
-  const cellMargins = { top: 100, bottom: 100, left: 140, right: 140 }
-  const columnWidths = actualOrientation === 'landscape' ? [3800, 7300, 4200] : [2700, 5000, 2760]
-  const [codeWidth, detailWidth, stateWidth] = columnWidths
-  const tableWidth = columnWidths.reduce((sum, width) => sum + width, 0)
-  const cell = (children: InstanceType<typeof Paragraph>[], width: number, options: { fill?: string; span?: number; rowSpan?: number; verticalAlign?: 'top' | 'center' | 'bottom'; borders?: typeof borders; margins?: typeof cellMargins } = {}) => new TableCell({
+  const cell = (children: InstanceType<typeof Paragraph>[], width: number, options: { fill?: string; span?: number; rowSpan?: number; verticalAlign?: 'top' | 'center' | 'bottom'; borders?: typeof borders; margins?: { top: number; bottom: number; left: number; right: number } } = {}) => new TableCell({
     children,
     width: { size: width, type: WidthType.DXA },
     columnSpan: options.span,
     rowSpan: options.rowSpan,
-    margins: options.margins ?? cellMargins,
+    margins: options.margins,
     verticalAlign: options.verticalAlign ?? VerticalAlign.CENTER,
     shading: options.fill ? { type: ShadingType.CLEAR, fill: options.fill } : undefined,
     borders: options.borders,
   })
   // Word ignores "\n" inside a run, so each line of a Sale note becomes its own run after a break.
-  const textRuns = (text: string | SaleNoteRun[], options: { bold?: boolean; color?: string; size: number }) => (typeof text === 'string' ? [{ text, bold: options.bold }] : text).flatMap((run) => run.text.split('\n').map((line, index) => new TextRun({ text: line, bold: run.bold, color: options.color, size: options.size, font: 'Arial', break: index ? 1 : undefined })))
-  const textParagraph = (text: string | SaleNoteRun[], options: { bold?: boolean; color?: string; size?: number; align?: typeof AlignmentType[keyof typeof AlignmentType]; keepNext?: boolean } = {}) => new Paragraph({
-    alignment: options.align,
-    keepNext: options.keepNext,
-    spacing: { before: 0, after: 0, line: 276 },
-    children: textRuns(text, { bold: options.bold, color: options.color, size: options.size ?? 20 }),
-  })
+  const textRuns = (text: string | SaleNoteRun[], options: { bold?: boolean; color?: string; size: number }) => (typeof text === 'string' ? [{ text, bold: Boolean(options.bold) }] as SaleNoteRun[] : text).flatMap((run) => run.text.split('\n').map((line, index) => new TextRun({ text: line, bold: run.bold, color: run.saleOrder ? SALE_ORDER_INK : options.color, size: options.size, font: 'Arial', break: index ? 1 : undefined })))
   const quantityParagraph = (value: number | null, options: { size: number; align?: typeof AlignmentType[keyof typeof AlignmentType]; keepNext?: boolean; line?: number }) => new Paragraph({
     alignment: options.align,
     keepNext: options.keepNext,
@@ -467,29 +468,13 @@ export async function createNearDateWordBlob(report: NearDateReportProduct[], da
       ],
   })
 
-  const children: (InstanceType<typeof Paragraph> | InstanceType<typeof Table>)[] = layoutMode === 'optimized' ? [] : [
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { before: 0, after: 80 },
-      children: [new TextRun({ text: 'DANH SÁCH HÀNG CẬN DATE', bold: true, color: monochrome ? '000000' : BRAND, size: 34, font: 'Arial' })],
-    }),
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { before: 0, after: 80 },
-      children: [
-        new TextRun({ text: 'Ngày dữ liệu: ', color: MUTED, size: 20, font: 'Arial' }),
-        new TextRun({ text: formatDate(date), bold: true, color: monochrome ? '000000' : BRAND, size: 30, font: 'Arial' }),
-        new TextRun({ text: reportSummary(report), color: MUTED, size: 20, font: 'Arial' }),
-      ],
-    }),
-  ]
-
+  const children: (InstanceType<typeof Paragraph> | InstanceType<typeof Table>)[] = []
   if (!report.length) {
     children.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 300 }, children: [new TextRun({ text: 'Không có dữ liệu phù hợp để xuất.', color: MUTED, size: 24, font: 'Arial' })] }))
   }
 
   let optimizedHeader: InstanceType<typeof Header> | undefined
-  if (layoutMode === 'optimized' && report.length) {
+  if (report.length) {
     const layout = await cachedOptimizedLayout(report,date,printMode,tuning,emphasis,pageTarget)
     const { density } = reportTuningFactors(tuning)
     const effectiveDensity = density*layout.autoScale
@@ -564,151 +549,19 @@ export async function createNearDateWordBlob(report: NearDateReportProduct[], da
       })
     })
     children.push(new Table({ width: { size: optimizedTotal, type: WidthType.DXA }, columnWidths: optimizedWidths, layout: TableLayoutType.FIXED, borders, rows }))
-  } else if (layoutMode === 'compact' && report.length) {
-    const compactWidths = actualOrientation === 'landscape' ? [3400, 1300, 2000, 1600, 1200, 4600, 1200] : [2500, 1000, 1500, 1250, 900, 2310, 1000]
-    const compactTotal = compactWidths.reduce((sum, width) => sum + width, 0)
-    const compactMargins = { top: 55, bottom: 55, left: 85, right: 85 }
-    const compactParagraph = (text: string | SaleNoteRun[], options: { bold?: boolean; color?: string; size?: number; align?: typeof AlignmentType[keyof typeof AlignmentType] } = {}) => new Paragraph({
-      alignment: options.align,
-      spacing: { before: 0, after: 0, line: 220 },
-      children: textRuns(text, { bold: options.bold, color: options.color, size: options.size ?? 17 }),
-    })
-    const productBorder = { style: BorderStyle.SINGLE, size: monochrome ? 14 : 8, color: monochrome ? '000000' : BRAND }
-    const compactRows: InstanceType<typeof TableRow>[] = [new TableRow({
-      cantSplit: true,
-      tableHeader: true,
-      children: ['MÃ / TÊN SẢN PHẨM', 'CÓ MỚI?', 'NSX', 'SL (GÓI)', '% DATE', 'GHI CHÚ SALE', 'NHÓM'].map((label, index) => cell([
-        compactParagraph(label, { bold: true, color: monochrome ? '000000' : BRAND, size: 17, align: AlignmentType.CENTER }),
-      ], compactWidths[index], { fill: monochrome ? 'E7E7E7' : BRAND_LIGHT, margins: compactMargins })),
-    })]
-
-    report.forEach((item) => {
-      const lots = item.lots.length ? item.lots : [{ productionDate: '', quantityPacks: null, datePercent: 0 }]
-      lots.forEach((lot, lotIndex) => {
-        const first = lotIndex === 0
-        const last = lotIndex === lots.length - 1
-        const rowBorder = {
-          top: first ? productBorder : border,
-          bottom: last ? productBorder : border,
-          left: border,
-          right: border,
-          insideHorizontal: border,
-          insideVertical: border,
-        }
-        const rowCells: InstanceType<typeof TableCell>[] = []
-        if (first) {
-          const productLines = [
-            ...(item.hiddenFromSale ? [compactParagraph(`■ ${HIDDEN_FROM_SALE_LABEL}`, { bold: true, color: monochrome ? '000000' : HIDDEN_INK, size: 15 })] : []),
-            compactParagraph(item.productCode, { bold: emphasized(emphasis,item,'productCode'), color: monochrome ? '000000' : BRAND, size: 21 }),
-            compactParagraph(item.vietnameseName || item.productName || 'Chưa bổ sung tên sản phẩm', { bold: emphasized(emphasis,item,'productName'), size: 17 }),
-          ]
-          productLines.push(compactParagraph(`QC: ${item.packaging}`, { size: 14, color: MUTED }))
-          rowCells.push(cell(productLines, compactWidths[0], { verticalAlign: VerticalAlign.TOP, fill: hiddenFill(item,monochrome), borders: rowBorder, margins: compactMargins }))
-        } else rowCells.push(cell([compactParagraph('')], compactWidths[0], { fill: hiddenFill(item,monochrome), borders: rowBorder, margins: compactMargins }))
-        if (first) rowCells.push(cell([
-          compactParagraph(item.isNewDate ? 'CÓ MỚI' : 'KHÔNG CÓ MỚI', { bold: true, color: monochrome ? '000000' : BRAND, size: 15, align: AlignmentType.CENTER }),
-        ], compactWidths[1], { rowSpan: lots.length, verticalAlign: VerticalAlign.CENTER, borders: rowBorder, margins: compactMargins }))
-        rowCells.push(
-          cell([compactParagraph(lot.productionDate ? formatDate(lot.productionDate) : '—', { bold: emphasized(emphasis,item,'productionDate',lot), size: 18, align: AlignmentType.CENTER })], compactWidths[2], { borders: rowBorder, margins: compactMargins }),
-          cell([quantityParagraph(lot.quantityPacks, { size:19, align:AlignmentType.CENTER, line:220 })], compactWidths[3], { borders: rowBorder, margins: compactMargins }),
-          cell([compactParagraph(lot.productionDate ? `${lot.datePercent}%` : '—', { bold: emphasized(emphasis,item,'datePercent',lot), color: monochrome ? '000000' : BRAND, size: 22, align: AlignmentType.CENTER })], compactWidths[4], { borders: rowBorder, margins: compactMargins }),
-        )
-        if (first) {
-          rowCells.push(cell(hasNote(item) ? [
-            compactParagraph(reportNoteRuns(emphasis,item), { color: monochrome ? '000000' : '422006', size: 18 }),
-          ] : [compactParagraph('—', { color: MUTED, size: 17, align: AlignmentType.CENTER })], compactWidths[5], {
-            verticalAlign: hasNote(item) ? VerticalAlign.TOP : VerticalAlign.CENTER,
-            fill: hasNote(item) && !monochrome ? NOTE_FILL : 'FFFFFF',
-            borders: rowBorder,
-            margins: compactMargins,
-          }))
-        } else rowCells.push(cell([compactParagraph('')], compactWidths[5], { borders: rowBorder, margins: compactMargins }))
-        if (first) rowCells.push(cell([
-          compactParagraph(reportGroupLabel(item), { bold: true, size: 14, align: AlignmentType.CENTER }),
-        ], compactWidths[6], { rowSpan: lots.length, fill: item.hiddenFromSale ? hiddenFill(item,monochrome) : undefined, borders: rowBorder, margins: compactMargins }))
-        else rowCells.push(cell([compactParagraph('')], compactWidths[6], { borders: rowBorder, margins: compactMargins }))
-        compactRows.push(new TableRow({ cantSplit: true, keepNext: !last && lots.length <= 8, children: rowCells }))
-      })
-    })
-    children.push(new Table({
-      width: { size: compactTotal, type: WidthType.DXA },
-      columnWidths: compactWidths,
-      layout: TableLayoutType.FIXED,
-      borders,
-      rows: compactRows,
-    }))
-  } else report.forEach((item, index) => {
-    const infoLines = [
-      item.productName || 'Chưa bổ sung tên sản phẩm',
-      item.vietnameseName || 'Chưa bổ sung tên tiếng Việt',
-      `Quy cách: ${item.packaging}`,
-      `Nhóm: ${item.productGroup}`,
-    ]
-    const headFill = item.hiddenFromSale ? (monochrome ? HIDDEN_FILL_MONO : HIDDEN_INK) : monochrome ? 'FFFFFF' : BRAND
-    const rows = [
-      new TableRow({
-        cantSplit: true,
-        tableHeader: true,
-        children: [
-          cell([
-            ...(item.hiddenFromSale ? [textParagraph(`■ ${HIDDEN_FROM_SALE_LABEL}`, { bold: true, color: monochrome ? '000000' : 'FFFFFF', size: 18, keepNext: true })] : []),
-            textParagraph(`MÃ: ${item.productCode}`, { bold: emphasized(emphasis,item,'productCode'), color: monochrome ? '000000' : 'FFFFFF', size: monochrome ? 28 : 25, keepNext: true }),
-          ], codeWidth, { fill: headFill }),
-          cell(infoLines.map((line, lineIndex) => textParagraph(line, { bold: lineIndex === 0&&emphasized(emphasis,item,'productName'), color: monochrome ? '000000' : 'FFFFFF', size: lineIndex === 0 ? 22 : 18, keepNext: true })), detailWidth, { fill: headFill }),
-          cell([textParagraph(monochrome ? (item.isNewDate ? '[ CÓ MỚI ]' : '[ KHÔNG CÓ MỚI ]') : (item.isNewDate ? 'CÓ MỚI' : 'KHÔNG CÓ MỚI'), { bold: true, color: monochrome ? '000000' : 'FFFFFF', size: monochrome ? 23 : 21, align: AlignmentType.CENTER, keepNext: true })], stateWidth, { fill: headFill }),
-        ],
-      }),
-      new TableRow({
-        cantSplit: true,
-        tableHeader: true,
-        children: [cell([
-          textParagraph(monochrome ? 'GHI CHÚ SALE - ƯU TIÊN THỰC HIỆN' : 'GHI CHÚ SALE', { bold: true, color: monochrome ? '000000' : NOTE_INK, size: monochrome ? 20 : 18, keepNext: true }),
-          textParagraph(hasNote(item) ? reportNoteRuns(emphasis,item) : 'Chưa có ghi chú Sale.', { color: monochrome ? '000000' : hasNote(item) ? '422006' : MUTED, size: hasNote(item) ? (monochrome ? 23 : 22) : 19, keepNext: true }),
-        ], tableWidth, { fill: monochrome ? 'FFFFFF' : NOTE_FILL, span: 3, verticalAlign: VerticalAlign.TOP, borders: monochrome ? { top: emphasisBorder, bottom: emphasisBorder, left: emphasisBorder, right: emphasisBorder, insideHorizontal: emphasisBorder, insideVertical: emphasisBorder } : undefined })],
-      }),
-      new TableRow({
-        cantSplit: true,
-        tableHeader: true,
-        children: [
-          cell([textParagraph('NSX', { bold: true, color: monochrome ? '000000' : BRAND, size: monochrome ? 21 : 20, align: AlignmentType.CENTER, keepNext: true })], codeWidth, { fill: monochrome ? 'E7E7E7' : BRAND_LIGHT }),
-          cell([textParagraph('SỐ LƯỢNG (GÓI)', { bold: true, color: monochrome ? '000000' : BRAND, size: monochrome ? 21 : 20, align: AlignmentType.CENTER, keepNext: true })], detailWidth, { fill: monochrome ? 'E7E7E7' : BRAND_LIGHT }),
-          cell([textParagraph('% DATE', { bold: true, color: monochrome ? '000000' : BRAND, size: monochrome ? 21 : 20, align: AlignmentType.CENTER, keepNext: true })], stateWidth, { fill: monochrome ? 'E7E7E7' : BRAND_LIGHT }),
-        ],
-      }),
-      ...item.lots.map((lot, lotIndex) => new TableRow({
-        cantSplit: true,
-        children: [
-          cell([textParagraph(formatDate(lot.productionDate), { bold: emphasized(emphasis,item,'productionDate',lot), size: monochrome ? 24 : 23, align: AlignmentType.CENTER, keepNext: lotIndex < item.lots.length - 1 })], codeWidth, { fill: monochrome ? 'FFFFFF' : lotIndex % 2 ? 'F8FAFC' : 'FFFFFF' }),
-          cell([quantityParagraph(lot.quantityPacks, { size:monochrome ? 25 : 23, align:AlignmentType.CENTER, keepNext:lotIndex < item.lots.length - 1 })], detailWidth, { fill: monochrome ? 'FFFFFF' : lotIndex % 2 ? 'F8FAFC' : 'FFFFFF' }),
-          cell([textParagraph(`${lot.datePercent}%`, { bold: emphasized(emphasis,item,'datePercent',lot), color: monochrome ? '000000' : BRAND, size: monochrome ? 29 : 25, align: AlignmentType.CENTER, keepNext: lotIndex < item.lots.length - 1 })], stateWidth, { fill: monochrome ? 'FFFFFF' : lotIndex % 2 ? 'F8FAFC' : 'FFFFFF' }),
-        ],
-      })),
-    ]
-    children.push(new Table({
-      width: { size: tableWidth, type: WidthType.DXA },
-      columnWidths,
-      layout: TableLayoutType.FIXED,
-      borders,
-      rows,
-    }))
-    if (index < report.length - 1) children.push(new Paragraph({ spacing: { before: 0, after: 100 }, children: [] }))
-  })
+  }
 
   const documentFile = new Document({
     creator: 'Chat Cận Date',
-    title: `Danh sách hàng cận date ${formatDate(date)}${layoutMode === 'optimized' ? ` - mục tiêu ${pageTarget} trang` : ''}`,
+    title: `Danh sách hàng cận date ${formatDate(date)} - mục tiêu ${pageTarget} trang`,
     // docx fills the hidden cells under a merged cell with an empty default paragraph. In the
-    // optimized layout that paragraph must be tiny, or every lot row grows past the PDF height.
-    styles: { default: { document: layoutMode === 'optimized'
-      ? { run: { font: 'Arial', size: 2 }, paragraph: { spacing: { before: 0, after: 0, line: 240 } } }
-      : { run: { font: 'Arial', size: 20 }, paragraph: { spacing: { after: 80, line: 276 } } } } },
+    // sheet that paragraph must be tiny, or every lot row grows past the PDF height.
+    styles: { default: { document: { run: { font: 'Arial', size: 2 }, paragraph: { spacing: { before: 0, after: 0, line: 240 } } } } },
     sections: [{
       properties: {
         page: {
-          size: { width: 11906, height: 16838, orientation: actualOrientation === 'landscape' ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT },
-          margin: layoutMode === 'optimized'
-            ? { top: 360, right: 200, bottom: 280, left: 200, header: 100, footer: 100 }
-            : { top: 600, right: 720, bottom: 600, left: 720, header: 300, footer: 300 },
+          size: { width: 11906, height: 16838 },
+          margin: { top: 360, right: 200, bottom: 280, left: 200, header: 100, footer: 100 },
         },
       },
       headers: optimizedHeader ? { default: optimizedHeader } : undefined,
@@ -731,40 +584,12 @@ function pdfQuantity(value: number | null, fontSize: number): Content {
   ] as Content
 }
 
-export async function createNearDatePdfBlob(report: NearDateReportProduct[], date: string, orientation: ReportOrientation = 'auto', printMode: ReportPrintMode = 'monochrome', layoutMode: ReportLayoutMode = 'optimized', tuning: ReportTuning = DEFAULT_REPORT_TUNING, emphasis: ReportEmphasis = [], pageTarget: ReportPageTarget = 2) {
+export async function createNearDatePdfBlob(report: NearDateReportProduct[], date: string, printMode: ReportPrintMode = 'monochrome', tuning: ReportTuning = DEFAULT_REPORT_TUNING, emphasis: ReportEmphasis = [], pageTarget: ReportPageTarget = 2) {
   const pdfMake = await loadPdfMake()
   report = sortedReportByGroup(report)
-  const monochrome = printMode === 'monochrome'
-  const actualOrientation = resolveReportOrientation(report, orientation, layoutMode)
-
-  const content: Content[] = layoutMode === 'optimized' ? [] : [
-    { text: 'DANH SÁCH HÀNG CẬN DATE', style: 'title' },
-    { text: ['Ngày dữ liệu: ', { text: formatDate(date), bold: true, fontSize: 15, color: monochrome ? '#000000' : `#${BRAND}` }, reportSummary(report)], style: 'summary' },
-  ]
+  const content: Content[] = []
   if (!report.length) content.push({ text: 'Không có dữ liệu phù hợp để xuất.', alignment: 'center', color: `#${MUTED}`, margin: [0, 40, 0, 0] })
-
-  const compactPdfWidths: (number | string)[] = actualOrientation === 'landscape' ? [165, 70, 72, 62, 50, '*', 65] : [125, 55, 68, 55, 42, '*', 60]
-  const compactHeaderRow = (): TableCell[] => [
-    pdfCell('MÃ / TÊN SẢN PHẨM', { bold: true, color: monochrome ? '#000000' : `#${BRAND}`, fillColor: monochrome ? '#E7E7E7' : `#${BRAND_LIGHT}`, alignment: 'center', fontSize: 8 }),
-    pdfCell('CÓ MỚI?', { bold: true, color: monochrome ? '#000000' : `#${BRAND}`, fillColor: monochrome ? '#E7E7E7' : `#${BRAND_LIGHT}`, alignment: 'center', fontSize: 8 }),
-    pdfCell('NSX', { bold: true, color: monochrome ? '#000000' : `#${BRAND}`, fillColor: monochrome ? '#E7E7E7' : `#${BRAND_LIGHT}`, alignment: 'center', fontSize: 8 }),
-    pdfCell('SL (GÓI)', { bold: true, color: monochrome ? '#000000' : `#${BRAND}`, fillColor: monochrome ? '#E7E7E7' : `#${BRAND_LIGHT}`, alignment: 'center', fontSize: 8 }),
-    pdfCell('% DATE', { bold: true, color: monochrome ? '#000000' : `#${BRAND}`, fillColor: monochrome ? '#E7E7E7' : `#${BRAND_LIGHT}`, alignment: 'center', fontSize: 8 }),
-    pdfCell('GHI CHÚ SALE', { bold: true, color: monochrome ? '#000000' : `#${BRAND}`, fillColor: monochrome ? '#E7E7E7' : `#${BRAND_LIGHT}`, alignment: 'center', fontSize: 8 }),
-    pdfCell('NHÓM', { bold: true, color: monochrome ? '#000000' : `#${BRAND}`, fillColor: monochrome ? '#E7E7E7' : `#${BRAND_LIGHT}`, alignment: 'center', fontSize: 8 }),
-  ]
-  const compactLayout = {
-    hLineColor: () => monochrome ? '#000000' : `#${BORDER}`,
-    vLineColor: () => monochrome ? '#000000' : `#${BORDER}`,
-    hLineWidth: () => monochrome ? 1.1 : 0.7,
-    vLineWidth: (lineIndex: number) => monochrome ? (lineIndex === 0 || lineIndex === 7 ? 1.1 : 0.55) : 0.5,
-    paddingLeft: () => 0,
-    paddingRight: () => 0,
-    paddingTop: () => 0,
-    paddingBottom: () => 0,
-  }
-
-  if (layoutMode === 'optimized' && report.length) {
+  else {
     const layout = await cachedOptimizedLayout(report,date,printMode,tuning,emphasis,pageTarget)
     const cells = optimizedPdfCells(printMode,tuning,layout.autoScale,emphasis)
     const buildOptimizedPanel = (segments: ReportSegment[], previousGroup?: string): Content[] => {
@@ -802,122 +627,22 @@ export async function createNearDatePdfBlob(report: NearDateReportProduct[], dat
       // The break sits on the panel itself: an empty text node would add a blank line on top.
       content.push({ stack: buildOptimizedPanel(panel,previousGroup), pageBreak: index>0?'before':undefined } as Content)
     })
-  } else if (layoutMode === 'compact' && report.length) {
-    content.push({ table: { widths: compactPdfWidths, body: [compactHeaderRow()] }, layout: compactLayout, margin: [0, 0, 0, 0] })
-    report.forEach((item) => {
-      const lots = item.lots.length ? item.lots : [{ productionDate: '', quantityPacks: null, datePercent: 0 }]
-      for (let offset = 0; offset < lots.length; offset += 8) {
-        const segment = lots.slice(offset, offset + 8)
-        const continued = offset > 0
-        const productCharsPerLine = actualOrientation === 'landscape' ? 34 : 25
-        const noteCharsPerLine = actualOrientation === 'landscape' ? 55 : 28
-        const productLineCount = 2 + (item.hiddenFromSale ? 1 : 0)
-          + Math.ceil((item.vietnameseName || item.productName || '').length / productCharsPerLine)
-          + Math.ceil((4 + item.packaging.length) / productCharsPerLine)
-        const noteLineCount = (item.saleNote ? 1 + Math.ceil(item.saleNote.length / noteCharsPerLine) : 1)
-          + (item.adminNote ? Math.ceil((ADMIN_NOTE_LABEL.length + 1 + item.adminNote.length) / noteCharsPerLine) + item.adminNote.split('\n').length - 1 : 0)
-        const requiredGroupHeight = Math.max(productLineCount * 10 + 8, noteLineCount * 11 + 8, segment.length * 19)
-        const rowHeight = Math.ceil(requiredGroupHeight / segment.length)
-        const body: TableCell[][] = segment.map((lot, lotIndex) => {
-          const first = lotIndex === 0
-          const row: TableCell[] = []
-          if (first) row.push(pdfCell([
-            ...(item.hiddenFromSale ? [{ text: `■ ${HIDDEN_FROM_SALE_LABEL}\n`, bold: true, color: monochrome ? '#000000' : `#${HIDDEN_INK}`, fontSize: 7.5 }] : []),
-            { text: `${item.productCode}${continued ? ' (tiếp)' : ''}\n`, bold: emphasized(emphasis,item,'productCode'), color: monochrome ? '#000000' : `#${BRAND}`, fontSize: 10 },
-            { text: `${item.vietnameseName || item.productName || 'Chưa bổ sung tên sản phẩm'}\n`, bold: emphasized(emphasis,item,'productName'), fontSize: 8.5 },
-            { text: `QC: ${item.packaging}`, color: `#${MUTED}`, fontSize: 7 },
-          ], { rowSpan: segment.length, alignment: 'left', fillColor: `#${hiddenFill(item,monochrome)}`, margin: [5, 4, 5, 4] }))
-          else row.push({})
-          if (first) row.push(pdfCell(item.isNewDate ? 'CÓ MỚI' : 'KHÔNG CÓ MỚI', { rowSpan: segment.length, bold: true, color: monochrome ? '#000000' : `#${BRAND}`, alignment: 'center', fontSize: 8, margin: [3, 4, 3, 4] }))
-          else row.push({})
-          row.push(
-            pdfCell(lot.productionDate ? formatDate(lot.productionDate) : '—', { bold: emphasized(emphasis,item,'productionDate',lot), alignment: 'center', fontSize: 9, margin: [4, 4, 4, 4] }),
-            pdfCell(pdfQuantity(lot.quantityPacks,9.5), { alignment: 'center', margin: [4, 4, 4, 4] }),
-            pdfCell(lot.productionDate ? `${lot.datePercent}%` : '—', { bold: emphasized(emphasis,item,'datePercent',lot), color: monochrome ? '#000000' : `#${BRAND}`, alignment: 'center', fontSize: 11, margin: [4, 4, 4, 4] }),
-          )
-          if (first) row.push(pdfCell(hasNote(item) ? [
-            { text: reportNoteRuns(emphasis,item), color: monochrome ? '#000000' : '#422006', fontSize: 9 },
-          ] : '—', { rowSpan: segment.length, alignment: hasNote(item) ? 'left' : 'center', fillColor: hasNote(item) && !monochrome ? `#${NOTE_FILL}` : '#FFFFFF', margin: [5, 4, 5, 4] }))
-          else row.push({})
-          if (first) row.push(pdfCell(reportGroupLabel(item), { rowSpan: segment.length, bold: true, alignment: 'center', fillColor: item.hiddenFromSale ? `#${hiddenFill(item,monochrome)}` : undefined, fontSize: 7, margin: [2, 4, 2, 4] }))
-          else row.push({})
-          return row
-        })
-        content.push({
-          table: { dontBreakRows: true, widths: compactPdfWidths, heights: rowHeight, body },
-          layout: compactLayout,
-          unbreakable: true,
-          margin: [0, 0, 0, 0],
-        })
-      }
-    })
-  } else report.forEach((item) => {
-    const details = [item.productName || 'Chưa bổ sung tên sản phẩm', item.vietnameseName || 'Chưa bổ sung tên tiếng Việt', `Nhóm: ${item.productGroup}`, `Quy cách: ${item.packaging}`].join('\n')
-    const headFill = `#${item.hiddenFromSale ? (monochrome ? HIDDEN_FILL_MONO : HIDDEN_INK) : monochrome ? 'FFFFFF' : BRAND}`
-    const body: TableCell[][] = [
-      [
-        pdfCell([...(item.hiddenFromSale ? [{ text: `■ ${HIDDEN_FROM_SALE_LABEL}\n`, bold: true, fontSize: 9 }] : []), { text: `MÃ: ${item.productCode}`, bold: emphasized(emphasis,item,'productCode') }], { color: monochrome ? '#000000' : '#FFFFFF', fillColor: headFill, fontSize: monochrome ? 13 : 12 }),
-        pdfCell(details, { bold: emphasized(emphasis,item,'productName'), color: monochrome ? '#000000' : '#FFFFFF', fillColor: headFill, fontSize: 10 }),
-        pdfCell(monochrome ? (item.isNewDate ? '[ CÓ MỚI ]' : '[ KHÔNG CÓ MỚI ]') : (item.isNewDate ? 'CÓ MỚI' : 'KHÔNG CÓ MỚI'), { bold: true, color: monochrome ? '#000000' : '#FFFFFF', fillColor: headFill, alignment: 'center', fontSize: monochrome ? 11 : 10 }),
-      ],
-      [
-        pdfCell([
-          { text: monochrome ? 'GHI CHÚ SALE - ƯU TIÊN THỰC HIỆN\n' : 'GHI CHÚ SALE\n', bold: true, color: monochrome ? '#000000' : `#${NOTE_INK}`, fontSize: monochrome ? 10 : 9 },
-          { text: hasNote(item) ? reportNoteRuns(emphasis,item) : 'Chưa có ghi chú Sale.', color: monochrome ? '#000000' : hasNote(item) ? '#422006' : `#${MUTED}`, fontSize: hasNote(item) ? (monochrome ? 12 : 11) : 9 },
-        ], { colSpan: 3, fillColor: monochrome ? '#FFFFFF' : `#${NOTE_FILL}` }),
-        {},
-        {},
-      ],
-      [
-        pdfCell('NSX', { bold: true, color: monochrome ? '#000000' : `#${BRAND}`, fillColor: monochrome ? '#E7E7E7' : `#${BRAND_LIGHT}`, alignment: 'center', fontSize: monochrome ? 10 : 9 }),
-        pdfCell('SỐ LƯỢNG (GÓI)', { bold: true, color: monochrome ? '#000000' : `#${BRAND}`, fillColor: monochrome ? '#E7E7E7' : `#${BRAND_LIGHT}`, alignment: 'center', fontSize: monochrome ? 10 : 9 }),
-        pdfCell('% DATE', { bold: true, color: monochrome ? '#000000' : `#${BRAND}`, fillColor: monochrome ? '#E7E7E7' : `#${BRAND_LIGHT}`, alignment: 'center', fontSize: monochrome ? 10 : 9 }),
-      ],
-      ...item.lots.map((lot, lotIndex): TableCell[] => [
-        pdfCell(formatDate(lot.productionDate), { bold: emphasized(emphasis,item,'productionDate',lot), alignment: 'center', fillColor: monochrome ? '#FFFFFF' : lotIndex % 2 ? '#F8FAFC' : '#FFFFFF', fontSize: monochrome ? 12 : 11 }),
-        pdfCell(pdfQuantity(lot.quantityPacks,monochrome ? 12 : 11), { alignment: 'center', fillColor: monochrome ? '#FFFFFF' : lotIndex % 2 ? '#F8FAFC' : '#FFFFFF' }),
-        pdfCell(`${lot.datePercent}%`, { bold: emphasized(emphasis,item,'datePercent',lot), color: monochrome ? '#000000' : `#${BRAND}`, alignment: 'center', fillColor: monochrome ? '#FFFFFF' : lotIndex % 2 ? '#F8FAFC' : '#FFFFFF', fontSize: monochrome ? 14 : 12 }),
-      ]),
-    ]
-    content.push({
-      table: { headerRows: 3, keepWithHeaderRows: 1, dontBreakRows: true, widths: actualOrientation === 'landscape' ? [140, '*', 100] : [105, '*', 75], body },
-      layout: {
-        hLineColor: () => monochrome ? '#000000' : `#${BORDER}`,
-        vLineColor: () => monochrome ? '#000000' : `#${BORDER}`,
-        hLineWidth: (lineIndex) => monochrome ? ([0, 1, 2, 3, body.length].includes(lineIndex) ? 1.5 : 0.8) : 0.7,
-        vLineWidth: (lineIndex) => monochrome ? (lineIndex === 0 || lineIndex === 3 ? 1.5 : 0.8) : 0.7,
-        paddingLeft: () => 0,
-        paddingRight: () => 0,
-        paddingTop: () => 0,
-        paddingBottom: () => 0,
-      },
-      margin: [0, 0, 0, 12],
-    })
-  })
+  }
 
   const definition: TDocumentDefinitions = {
-    info: { title: `Danh sách hàng cận date ${formatDate(date)}`, author: 'Chat Cận Date', subject: `Báo cáo cận date dành cho thủ kho${layoutMode === 'optimized' ? ` - mục tiêu ${pageTarget} trang` : ''}` },
+    info: { title: `Danh sách hàng cận date ${formatDate(date)}`, author: 'Chat Cận Date', subject: `Báo cáo cận date dành cho thủ kho - mục tiêu ${pageTarget} trang` },
     pageSize: 'A4',
-    pageOrientation: actualOrientation,
-    pageMargins: layoutMode === 'optimized' ? OPTIMIZED_PAGE_MARGINS : [28, 48, 28, 30],
-    defaultStyle: { font: 'Roboto', fontSize: 10, color: '#0F172A', lineHeight: 1.18 },
-    styles: {
-      title: { fontSize: 18, bold: true, color: monochrome ? '#000000' : `#${BRAND}`, alignment: 'center', margin: [0, 0, 0, 4] },
-      summary: { fontSize: 9, color: `#${MUTED}`, alignment: 'center', margin: [0, 0, 0, 12] },
-    },
-    header: (currentPage) => layoutMode === 'optimized'
-      ? { text: '' }
-      : layoutMode === 'compact' && currentPage > 1
-      ? { table: { widths: compactPdfWidths, body: [compactHeaderRow()] }, layout: compactLayout, margin: [28, 16, 28, 0] }
-      : { text: currentPage > 1 ? `CẬN DATE • ${formatDate(date)}` : '', alignment: 'right', color: `#${MUTED}`, fontSize: 8, margin: [0, 18, 28, 0] },
-    footer: (currentPage, pageCount) => ({ text: `Trang ${currentPage}/${pageCount}`, alignment: 'right', color: `#${MUTED}`, fontSize: layoutMode === 'optimized' ? 7 : 8, margin: [0, layoutMode === 'optimized' ? 2 : 6, layoutMode === 'optimized' ? 10 : 28, 0] }),
+    pageOrientation: 'portrait',
+    pageMargins: OPTIMIZED_PAGE_MARGINS,
+    defaultStyle: PDF_DEFAULT_STYLE,
+    footer: (currentPage, pageCount) => ({ text: `Trang ${currentPage}/${pageCount}`, alignment: 'right', color: `#${MUTED}`, fontSize: 7, margin: [0, 2, 10, 0] }),
     content,
   }
   return pdfMake.createPdf(definition).getBlob()
 }
 
-export async function exportNearDateReport(rows: ComparedProduct[], date: string, type: 'docx' | 'pdf', products: Product[], orientation: ReportOrientation = 'auto', printMode: ReportPrintMode = 'monochrome', layoutMode: ReportLayoutMode = 'optimized', tuning: ReportTuning = DEFAULT_REPORT_TUNING, emphasis: ReportEmphasis = [], pageTarget: ReportPageTarget = 2, includeAdminNote = false) {
+export async function exportNearDateReport(rows: ComparedProduct[], date: string, type: 'docx' | 'pdf', products: Product[], printMode: ReportPrintMode = 'monochrome', tuning: ReportTuning = DEFAULT_REPORT_TUNING, emphasis: ReportEmphasis = [], pageTarget: ReportPageTarget = 2, includeAdminNote = false) {
   const report = prepareNearDateReport(rows, products, includeAdminNote)
-  const blob = type === 'docx' ? await createNearDateWordBlob(report, date, orientation, printMode, layoutMode,tuning,emphasis,pageTarget) : await createNearDatePdfBlob(report, date, orientation, printMode, layoutMode,tuning,emphasis,pageTarget)
+  const blob = type === 'docx' ? await createNearDateWordBlob(report, date, printMode, tuning, emphasis, pageTarget) : await createNearDatePdfBlob(report, date, printMode, tuning, emphasis, pageTarget)
   triggerDownload(blob, `can-date-${fileDate(date)}.${type}`)
 }

@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { analyzeSaleNote } from './noteEmphasis'
+import { analyzeSaleNote, saleOrderNumbers } from './noteEmphasis'
 
-const boldText = (note: string) => analyzeSaleNote(note).runs.filter((run) => run.bold).map((run) => run.text)
+// Bold stretches of the note: an SO inside a bold clause is its own run, but the stretch stays one piece.
+const boldText = (note: string) => analyzeSaleNote(note).runs.reduce<string[]>((parts, run, index, runs) => {
+  if (run.bold && runs[index - 1]?.bold) parts[parts.length - 1] += run.text
+  else if (run.bold) parts.push(run.text)
+  return parts
+}, [])
 
 describe('analyzeSaleNote', () => {
   it('không tô FIFO thường, kể cả điểm sỉ và ghi chú trống', () => {
@@ -76,6 +81,39 @@ describe('analyzeSaleNote', () => {
     expect(analyzeSaleNote('ĐI 105G').designatedPercents).toEqual([])
     expect(analyzeSaleNote('ĐI 1.310').designatedPercents).toEqual([])
     expect(analyzeSaleNote('SO 6150G11093').designatedPercents).toEqual([])
+  })
+
+  it('luôn tô đậm cả chuỗi SO, kể cả dòng không có date', () => {
+    const note = 'BRG MÀ NOTE DATE 63 THÌ ĐI DATE 58\n(6150G77061+6150G77067+6150G77077+6150G77101+6150G77149)\nCÒN LẠI ĐI FIFO'
+    expect(boldText(note)).toEqual(['BRG MÀ NOTE DATE 63 THÌ ĐI DATE 58', '6150G77061+6150G77067+6150G77077+6150G77101+6150G77149'])
+    expect(analyzeSaleNote(note).runs.map((run) => run.text).join('')).toBe(note)
+    expect(analyzeSaleNote(note).designatedPercents.sort()).toEqual([58,63])
+    expect(analyzeSaleNote(note).runs.filter((run) => run.saleOrder).map((run) => run.text)).toEqual(['6150G77061+6150G77067+6150G77077+6150G77101+6150G77149'])
+    expect(analyzeSaleNote('BIGC SO 6150G11093 + MEGA ĐI DATE 52%').runs).toEqual([
+      { text:'BIGC SO ', bold:true },
+      { text:'6150G11093', bold:true, saleOrder:true },
+      { text:' + MEGA ĐI DATE 52%', bold:true },
+    ])
+  })
+
+  it('tô đậm SO 9 và 10 ký tự, SO viết tắt và SO trong câu không đi', () => {
+    expect(boldText('BHX 6150G74766+74771+74771 ĐI FIFO')).toEqual(['6150G74766+74771+74771'])
+    expect(boldText('SO 2654A05289, 2554A0586 K ĐI')).toEqual(['2654A05289', '2554A0586'])
+    expect(boldText('ĐI FIFO, so 6150g74766')).toEqual(['6150g74766'])
+    expect(analyzeSaleNote('6150G74766+74771 ĐI FIFO')).toMatchObject({ emphasizeName:false, designatedPercents:[] })
+  })
+
+  it('đọc đủ SO, kể cả SO viết tắt', () => {
+    expect(saleOrderNumbers('BHX 6150G74766+74771+74771 ĐI FIFO')).toEqual(['6150G74766','6150G74771','6150G74771'])
+    expect(saleOrderNumbers('(2554A0586 + 0590) và 2654A05289')).toEqual(['2554A0586','2554A0590','2654A05289'])
+    expect(saleOrderNumbers('6150G74766+771')).toEqual(['6150G74766','6150G74771'])
+    expect(saleOrderNumbers('6150g74766+6150G74771')).toEqual(['6150G74766','6150G74771'])
+  })
+
+  it('không đọc số gói, %, ngày hay số dài thành SO', () => {
+    expect(saleOrderNumbers('6150G74766+105G, 6150G74766 + 120 GÓI, 6150G74766+70%, 6150G74766+9/10')).toEqual(['6150G74766','6150G74766','6150G74766','6150G74766'])
+    expect(saleOrderNumbers('2554A0586+74771')).toEqual(['2554A0586'])
+    expect(saleOrderNumbers('ĐI FIFO 1.879 ĐI 105G DATE 9/10 16150G747661 6150G747')).toEqual([])
   })
 
   it('giữ nguyên toàn bộ nội dung ghi chú', () => {
