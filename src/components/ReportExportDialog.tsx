@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Copy, Download, FileText, LoaderCircle, Minus, Palette, Plus, Printer, RotateCcw, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Copy, Download, FileSpreadsheet, FileText, LoaderCircle, Minus, Palette, Plus, Printer, RotateCcw, X } from 'lucide-react'
 import { formatDate } from '../lib/date'
+import { exportNearDateExcel } from '../lib/excelExport'
+import { ExcelLoadError } from '../lib/io'
 import { createNearDatePdfBlob, estimateOptimizedPageCount, exportNearDateReport, prepareNearDateReport, reportAutoEmphasis, reportSaleOrders, repeatedSaleOrders } from '../lib/reportExport'
 import type { ReportPageTarget, ReportPrintMode, ReportTuning } from '../lib/reportExport'
 import type { ComparedProduct, Product } from '../types'
+import { SaleOrderCopyDialog } from './SaleOrderCopyDialog'
 
 type ReportExportDialogProps = {
   rows: ComparedProduct[]
@@ -24,7 +27,9 @@ export function ReportExportDialog({ rows, products, date, includeAdminNote = fa
   const [previewBusy, setPreviewBusy] = useState(false)
   const [previewError, setPreviewError] = useState(false)
   const [previewAttempt, setPreviewAttempt] = useState(0)
-  const [exporting, setExporting] = useState<'docx' | 'pdf'>()
+  const [exporting, setExporting] = useState<'docx' | 'pdf' | 'xlsx'>()
+  const [saleOrdersOpen, setSaleOrdersOpen] = useState(false)
+  const closeSaleOrders = useCallback(() => setSaleOrdersOpen(false), [])
   const previewUrlRef=useRef<string | undefined>(undefined)
   const report = useMemo(() => prepareNearDateReport(rows, products, includeAdminNote), [rows, products, includeAdminNote])
   const emphasis = useMemo(() => reportAutoEmphasis(report), [report])
@@ -95,10 +100,17 @@ export function ReportExportDialog({ rows, products, date, includeAdminNote = fa
     }
   }
 
-  // One SO per line pastes into Excel as one column, one SO per cell. Repeats are kept, and named on screen.
-  const copySaleOrders = async () => {
-    try { await navigator.clipboard.writeText(saleOrders.join('\n')); notify(`Đã sao chép ${saleOrders.length} SO${repeatedOrders.length ? `, có ${repeatedOrders.length} SO lặp lại` : ''}, dán vào Excel thành một cột.`) }
-    catch { notify('Không thể sao chép SO.', true) }
+  const runExcelExport = async () => {
+    setExporting('xlsx')
+    try {
+      await exportNearDateExcel(report, date)
+      notify(`Đã tạo file Excel đầy đủ ${report.length} mã, ${lotCount} dòng NSX.`)
+    } catch (error) {
+      console.error(error)
+      notify(error instanceof ExcelLoadError ? error.message : 'Không thể tạo file Excel.', true)
+    } finally {
+      setExporting(undefined)
+    }
   }
 
   return <div className="fixed inset-0 z-[70] flex bg-slate-950/70 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="report-export-title">
@@ -143,11 +155,13 @@ export function ReportExportDialog({ rows, products, date, includeAdminNote = fa
           </p>}
           {repeatedOrders.length > 0 && <p className="mt-1 font-bold text-amber-700">SO lặp lại: {repeatedOrders.map(({ saleOrder, count }) => `${saleOrder} (${count} lần)`).join(', ')}</p>}
         </div>
-        <button type="button" className="btn-secondary" disabled={!saleOrders.length} title={saleOrders.length ? 'Mỗi SO một dòng, dán vào Excel thành một cột' : 'Ghi chú Sale không có SO nào'} onClick={() => void copySaleOrders()}><Copy size={16}/>Copy {saleOrders.length} SO</button>
+        <button type="button" className="btn-secondary" disabled={!saleOrders.length} title={saleOrders.length ? 'Mở danh sách SO để chọn từng phần hoặc copy hết' : 'Ghi chú không có SO nào'} onClick={() => setSaleOrdersOpen(true)}><Copy size={16}/>Copy SO ({saleOrders.length})</button>
         <button type="button" className="btn-secondary" onClick={onClose}>Đóng</button>
+        <button type="button" className="btn-secondary border-emerald-300 text-emerald-800" disabled={Boolean(exporting) || !report.length} title="File Excel đầy đủ: một sheet để xem và in, một sheet để lọc" onClick={() => void runExcelExport()}><FileSpreadsheet size={16}/>{exporting === 'xlsx' ? 'Đang tạo Excel…' : 'Xuất Excel'}</button>
         <button type="button" className="btn-secondary" disabled={Boolean(exporting)} onClick={() => void runExport('docx')}><FileText size={16}/>{exporting === 'docx' ? 'Đang tạo Word…' : 'Xuất Word'}</button>
         <button type="button" className="btn-primary" disabled={Boolean(exporting)} onClick={() => void runExport('pdf')}><Download size={16}/>{exporting === 'pdf' ? 'Đang tạo PDF…' : 'Xuất PDF'}</button>
       </footer>
     </div>
+    {saleOrdersOpen && <SaleOrderCopyDialog saleOrders={saleOrders} onClose={closeSaleOrders} notify={notify}/>}
   </div>
 }

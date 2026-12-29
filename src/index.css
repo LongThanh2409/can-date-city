@@ -34,7 +34,7 @@
   .data-table tr:hover td, .comparison-table tr:hover td { @apply bg-slate-50; }
   .comparison-table { @apply min-w-[1320px]; }
   .comparison-table .sticky-col-1 { @apply sticky left-0 z-20 bg-white; }
-  .comparison-table .sticky-col-2 { @apply sticky left-28 z-20 bg-white shadow-[4px_0_8px_-7px_rgba(15,23,42,.7)]; }
+  .comparison-table .sticky-col-2 { @apply sticky left-36 z-20 bg-white shadow-[4px_0_8px_-7px_rgba(15,23,42,.7)]; }
   .comparison-table thead .sticky-col-1, .comparison-table thead .sticky-col-2 { @apply z-30 bg-slate-50; }
   .comparison-table .comparison-row-base td { @apply bg-white; }
   .comparison-table .comparison-row-alt td { @apply bg-slate-50; }

@@ -175,7 +175,9 @@ Danh mục nhận `.csv`, `.xlsx`, `.xls`. Dòng đầu hỗ trợ: `Mã sản p
 
 Trong màn hình **Danh mục sản phẩm**, nút **File mẫu** tạo tệp `mau-import-danh-muc-san-pham.xlsx` gồm sheet dữ liệu đúng định dạng, các dòng minh họa và sheet hướng dẫn. Người dùng có thể xóa các dòng mẫu, giữ nguyên hàng tiêu đề rồi điền dữ liệu thật để import.
 
-Danh mục sản phẩm vẫn hỗ trợ xuất Excel để quản trị dữ liệu. Báo cáo cận date trên màn hình chính chỉ xuất Word/PDF theo ngày, bộ lọc và thứ tự đang hiển thị. Mỗi mã là một khối riêng, ghi chú Sale áp dụng cho cả mã; từng dòng NSX giữ số lượng gói và `% date` riêng, không hiển thị mã lô.
+Danh mục sản phẩm vẫn hỗ trợ xuất Excel để quản trị dữ liệu. Báo cáo cận date trên màn hình chính xuất Excel/Word/PDF theo ngày, bộ lọc và thứ tự đang hiển thị. Mỗi mã là một khối riêng, ghi chú Sale áp dụng cho cả mã; từng dòng NSX giữ số lượng gói và `% date` riêng, không hiển thị mã lô.
+
+File Excel có hai sheet: **Cận date** (gộp ô theo mã, chia theo nhóm hàng, có tổng số lượng từng mã, in A4 ngang) và **Dữ liệu lọc** (mỗi dòng NSX đủ thông tin, không gộp ô, để lọc và sắp xếp). Cột ghi chú lưu ý chỉ có khi admin xuất. Lô chưa quy đổi được ra gói thì ghi theo đơn vị đã nhập, ví dụ `2 rổ + 3 túi`.
 
 Số lượng cận date được chuẩn hóa về **gói**. Khi quy cách có đủ hệ số, form nhập cho phép cộng đồng thời nhiều đơn vị (ví dụ `2 rổ + 3 túi + 2 gói`) và tự lưu tổng số gói; bảng và file xuất chỉ hiển thị số lượng gói.
 

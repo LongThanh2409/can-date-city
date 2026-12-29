@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { allowedUnits, lotQuantityInPacks, normalizeProduct, packagingSummary, parsePackagingType, parseProductGroup, quantityBreakdownToPacks, quantityEntryUnits, validatePackaging } from './product'
+import { allowedUnits, lotQuantityInPacks, lotsTotalInPacks, lotsTotalText, normalizeProduct, packagingSummary, parsePackagingType, parseProductGroup, quantityBreakdownToPacks, quantityEntryUnits, validatePackaging } from './product'
 import type { Product } from '../types'
 
 describe('product packaging', () => {
@@ -44,5 +44,16 @@ describe('product packaging', () => {
     expect(quantityEntryUnits(product).map((unit)=>unit.label)).toEqual(['rổ','túi','gói'])
     expect(quantityBreakdownToPacks({ baskets:2, bags:3, packs:2 },product)).toBe(68)
     expect(lotQuantityInPacks({ lotId:'1', productionDate:'2026-01-01', quantity:2, unit:'rổ', datePercent:50, lotLabel:'' },product)).toBe(48)
+  })
+  it('cộng tổng các lô của một mã, báo rõ lô chưa quy đổi được', () => {
+    const lot = { lotId:'1', productionDate:'2026-01-01', datePercent:50, lotLabel:'' }
+    const lots = [{ ...lot, quantity:2, unit:'thùng' }, { ...lot, quantity:1215, unit:'gói', quantityBreakdown:{ cartons:0, packs:1215 } }]
+    const total = lotsTotalInPacks(lots, { packaging:{ type:'carton-pack', packsPerCarton:10, note:'' } })
+    expect(total).toEqual({ packs:1235, unconverted:0 })
+    expect(lotsTotalText(total)).toBe('1.235 gói')
+    const partial = lotsTotalInPacks(lots, { packaging:{ type:'carton-pack', note:'' } })
+    expect(partial).toEqual({ packs:1215, unconverted:1 })
+    expect(lotsTotalText(partial)).toBe('1.215 gói (thiếu 1 lô chưa quy đổi)')
+    expect(lotsTotalInPacks([], undefined)).toEqual({ packs:0, unconverted:0 })
   })
 })

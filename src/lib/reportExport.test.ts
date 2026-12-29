@@ -77,6 +77,17 @@ describe('prepareNearDateReport', () => {
     expect(reportNoteRuns([], { ...base, saleNote:'Ưu tiên' })).toEqual([{ text:'Ưu tiên', bold:false }])
   })
 
+  it('đánh dấu SO trong ghi chú lưu ý, phần chữ còn lại vẫn in đậm', () => {
+    const base: NearDateReportProduct = { productCode:'A', productName:'', vietnameseName:'', packaging:'', productGroup:'', isNewDate:false, saleNote:'', lots:[] }
+    expect(reportNoteRuns([], { ...base, saleNote:'Ưu tiên', adminNote:'Giữ 6150G77061 + 77067 cho AEON, 2554A0586' })).toEqual([
+      { text:'Ưu tiên', bold:false },
+      { text:'\nGhi chú lưu ý: Giữ ', bold:true },
+      { text:'6150G77061 + 77067', bold:true, saleOrder:true },
+      { text:' cho AEON, ', bold:true },
+      { text:'2554A0586', bold:true, saleOrder:true },
+    ])
+  })
+
   it('cho xuống dòng sau dấu + để không cắt đôi mã SO', () => {
     const base: NearDateReportProduct = { productCode:'A', productName:'', vietnameseName:'', packaging:'', productGroup:'', isNewDate:false, saleNote:'', lots:[] }
     const item = { ...base, saleNote:'ĐI DATE 58\n(6150G77061+6150G77067+74771)\nAEON + BIGC ĐI FIFO' }
@@ -93,7 +104,7 @@ describe('prepareNearDateReport', () => {
       { ...base, productCode:'B', saleNote:'ĐI FIFO', adminNote:'6150G99999' },
       { ...base, productCode:'C', productGroup:'Hàng đông lạnh', saleNote:'2554A0586 + 6150G74771 ĐI DATE 60' },
     ])
-    expect(saleOrders).toEqual(['2554A0586', '6150G74771', '6150G74766', '6150G74771', '6150G74771'])
+    expect(saleOrders).toEqual(['2554A0586', '6150G74771', '6150G74766', '6150G74771', '6150G74771', '6150G99999'])
     expect(repeatedSaleOrders(saleOrders)).toEqual([{ saleOrder:'6150G74771', count:3 }])
     expect(repeatedSaleOrders(['2554A0586', '6150G74766'])).toEqual([])
   })

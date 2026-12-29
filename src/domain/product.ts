@@ -131,6 +131,15 @@ export function quantityBreakdownFromLot(lot: Lot): QuantityBreakdown {
   return key ? { [key]: lot.quantity } : { packs: lot.quantity }
 }
 
+const QUANTITY_UNIT_LABELS: Record<QuantityUnitKey, string> = { cartons:'thùng', baskets:'rổ', boxes:'hộp', bags:'túi', packs:'gói' }
+
+/** The quantity in the units it was entered in: "2 rổ + 3 túi". */
+export function quantityBreakdownText(lot: Lot): string {
+  const breakdown = quantityBreakdownFromLot(lot)
+  const parts = (Object.keys(QUANTITY_UNIT_LABELS) as QuantityUnitKey[]).filter((key) => breakdown[key]).map((key) => `${breakdown[key]!.toLocaleString('vi-VN')} ${QUANTITY_UNIT_LABELS[key]}`)
+  return parts.join(' + ') || '0'
+}
+
 export function quantityBreakdownToPacks(breakdown: QuantityBreakdown, product: Pick<Product, 'packaging'>): number | null {
   const factors = new Map(quantityEntryUnits(product).map((unit)=>[unit.key,unit.packsPerUnit]))
   let total = 0
@@ -146,4 +155,23 @@ export function quantityBreakdownToPacks(breakdown: QuantityBreakdown, product: 
 
 export function lotQuantityInPacks(lot: Lot, product: Pick<Product, 'packaging'>): number | null {
   return quantityBreakdownToPacks(quantityBreakdownFromLot(lot),product)
+}
+
+export interface LotsTotal {
+  packs: number
+  /** Lots that cannot be converted to packs, so they are missing from `packs`. */
+  unconverted: number
+}
+
+/** The packs of every lot of one product added up. */
+export function lotsTotalInPacks(lots: Lot[], product?: Pick<Product, 'packaging'>): LotsTotal {
+  return lots.reduce<LotsTotal>((total, lot) => {
+    const packs = product ? lotQuantityInPacks(lot, product) : lot.unit === 'gói' ? lot.quantity : null
+    return packs === null || !Number.isFinite(packs) ? { ...total, unconverted: total.unconverted + 1 } : { ...total, packs: total.packs + packs }
+  }, { packs: 0, unconverted: 0 })
+}
+
+/** "1.235 gói"; a partial total says how many lots it leaves out, so it is never read as the full one. */
+export function lotsTotalText({ packs, unconverted }: LotsTotal): string {
+  return `${packs.toLocaleString('vi-VN', { maximumFractionDigits: 2 })} gói${unconverted ? ` (thiếu ${unconverted} lô chưa quy đổi)` : ''}`
 }

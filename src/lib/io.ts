@@ -12,7 +12,7 @@ export class ExcelLoadError extends Error {
 }
 
 // exceljs is about 900 KB, so it is fetched only when an Excel action actually runs.
-async function loadExcelJS() {
+export async function loadExcelJS() {
   try {
     return (await import('exceljs')).default
   } catch (error) {

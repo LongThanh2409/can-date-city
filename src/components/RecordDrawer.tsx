@@ -3,7 +3,7 @@ import { AlertTriangle, Copy, EyeOff, Plus, Save, Trash2, X } from 'lucide-react
 import { lotWarnings } from '../domain/lotWarnings'
 import { validateLots } from '../domain/validation'
 import { formatDate } from '../lib/date'
-import { PRODUCT_GROUP_LABELS, lotQuantityInPacks, packagingSummary, quantityBreakdownFromLot, quantityBreakdownToPacks, quantityEntryUnits } from '../domain/product'
+import { PRODUCT_GROUP_LABELS, lotQuantityInPacks, lotsTotalInPacks, lotsTotalText, packagingSummary, quantityBreakdownFromLot, quantityBreakdownToPacks, quantityEntryUnits } from '../domain/product'
 import { ESTIMATE_MAX_PERCENT, REFERENCE_TOLERANCE, estimateShelfLifeDays, formatReferencePercent, referenceDatePercent, referenceDeviation } from '../domain/shelfLife'
 import { deleteDateRecord, saveDateRecord, updateProductShelfLife } from '../services/firestore'
 import { LotWarningNotes } from './LotWarningNotes'
@@ -61,6 +61,7 @@ export function RecordDrawer({ product, chatDate, current, previous, previousDat
   // Oldest production date first, so the reference lots read in the same order they are shipped.
   const previousLotsByDate = useMemo(()=>[...(previous?.lots ?? [])].sort((a,b)=>a.productionDate.localeCompare(b.productionDate)),[previous])
   const warnings = useMemo(()=>lotWarnings({ chatDate, lots:checkedLots, isNewDate, history, product }),[chatDate,checkedLots,isNewDate,history,product])
+  const lotsTotal = useMemo(()=>lotsTotalInPacks(lots,product),[lots,product])
   const [busy, setBusy] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
   const [dirty, setDirty] = useState(startWithNewLot)
@@ -131,6 +132,7 @@ export function RecordDrawer({ product, chatDate, current, previous, previousDat
         {errors.length>0&&<div className="notice notice-error mt-5"><div className="flex items-center gap-2 font-bold"><AlertTriangle size={17}/>Kiểm tra dữ liệu</div><ul className="mt-1 list-disc pl-5">{errors.map(e=><li key={e}>{e}</li>)}</ul></div>}
         {current?.updatedAt&&<p className="mt-5 text-xs text-slate-500">Cập nhật gần nhất: {current.updatedAt.toDate().toLocaleString('vi-VN')} · {current.updatedBy}</p>}
       </div>
+      <div className={`flex flex-wrap items-baseline justify-between gap-x-4 border-t px-6 py-2.5 ${lotsTotal.unconverted?'bg-amber-50 text-amber-900':'bg-brand-50 text-brand-900'}`}><p className="text-sm font-semibold">Tổng số lượng cận date · {lots.length} lô</p><p className="text-lg font-extrabold" aria-live="polite">{lotsTotalText(lotsTotal)}</p></div>
       <footer className="flex items-center justify-between border-t bg-slate-50 px-6 py-4"><div>{current&&<button className="btn-danger" onClick={async()=>{if(confirm(`Xóa dữ liệu ${product.productCode} ngày ${formatDate(chatDate)}?`)){await deleteDateRecord(current.id);notify('Đã xóa bản ghi.');onClose()}}}><Trash2 size={16}/>Xóa bản ghi</button>}</div><div className="flex items-center gap-2">{warnings.length>0&&<span className="text-xs font-semibold text-amber-700">⚠ {warnings.length} cảnh báo · vẫn lưu được</span>}<button className="btn-secondary" onClick={close}>Hủy</button><button className="btn-primary" disabled={busy} onClick={()=>void save()}><Save size={17}/>{busy?'Đang lưu…':'Lưu'}</button></div></footer>
     </aside>
   </div>

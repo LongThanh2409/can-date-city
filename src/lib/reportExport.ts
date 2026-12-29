@@ -1,6 +1,6 @@
 import type { Content, ContentText, TableCell, TableCellProperties, TDocumentDefinitions } from 'pdfmake/interfaces'
-import { analyzeSaleNote, saleOrderNumbers, type SaleNoteRun } from '../domain/noteEmphasis'
-import { lotQuantityInPacks, packagingSummary, PRODUCT_GROUP_LABELS } from '../domain/product'
+import { adminNoteRuns, analyzeSaleNote, saleOrderNumbers, type SaleNoteRun } from '../domain/noteEmphasis'
+import { lotQuantityInPacks, packagingSummary, PRODUCT_GROUP_LABELS, quantityBreakdownText } from '../domain/product'
 import { formatDate } from './date'
 import { HIDDEN_FROM_SALE_LABEL } from '../domain/saleVisibility'
 import type { ComparedProduct, Product } from '../types'
@@ -8,6 +8,8 @@ import type { ComparedProduct, Product } from '../types'
 export type NearDateReportLot = {
   productionDate: string
   quantityPacks: number | null
+  /** The entered units, only when they cannot be converted to packs: "2 rổ + 3 túi". */
+  quantityText?: string
   datePercent: number
 }
 
@@ -43,7 +45,7 @@ function emphasized(emphasis: ReportEmphasis, item: NearDateReportProduct, field
 }
 
 // A marked note is bolded clause by clause, so long notes do not turn the whole page bold.
-function saleNoteRuns(emphasis: ReportEmphasis, item: NearDateReportProduct): SaleNoteRun[] {
+export function saleNoteRuns(emphasis: ReportEmphasis, item: NearDateReportProduct): SaleNoteRun[] {
   return emphasized(emphasis,item,'saleNote') ? analyzeSaleNote(item.saleNote).runs : [{ text:item.saleNote, bold:false }]
 }
 
@@ -62,12 +64,12 @@ const withLineBreaksAfterPlus = (runs: SaleNoteRun[]) => runs.map((run) => ({ ..
 export function reportNoteRuns(emphasis: ReportEmphasis, item: NearDateReportProduct): SaleNoteRun[] {
   const sale = item.saleNote ? saleNoteRuns(emphasis,item) : []
   if (!item.adminNote) return sale.length ? withLineBreaksAfterPlus(sale) : [{ text:'', bold:false }]
-  return withLineBreaksAfterPlus([...sale, { text:`${sale.length ? '\n' : ''}${ADMIN_NOTE_LABEL} ${item.adminNote}`, bold:true }])
+  return withLineBreaksAfterPlus([...sale, ...adminNoteRuns(`${sale.length ? '\n' : ''}${ADMIN_NOTE_LABEL} ${item.adminNote}`)])
 }
 
-/** Every SO in the Sale notes, written out in full, in the order the sheet prints them, repeats kept: one Excel column. */
+/** Every SO in the Sale and admin notes, written out in full, in the order the sheet prints them, repeats kept: one Excel column. */
 export function reportSaleOrders(report: NearDateReportProduct[]) {
-  return sortedReportByGroup(report).flatMap((item) => saleOrderNumbers(item.saleNote))
+  return sortedReportByGroup(report).flatMap((item) => [...saleOrderNumbers(item.saleNote), ...saleOrderNumbers(item.adminNote ?? '')])
 }
 
 /** The SOs listed more than once, with how many times, in the order they first appear. */
@@ -105,7 +107,7 @@ const BRAND = '115E59'
 const BRAND_LIGHT = 'CCFBF1'
 const NOTE_FILL = 'FFF7D6'
 // SOs are printed in dark red on both sheets: it stands out on screen and still prints dark in black and white.
-const SALE_ORDER_INK = 'C00000'
+export const SALE_ORDER_INK = 'C00000'
 const BORDER = 'CBD5E1'
 const MUTED = '64748B'
 const A4_WIDTH = 595.28
@@ -176,7 +178,7 @@ function groupRowSpans(segments: ReportSegment[]) {
   return spans
 }
 
-function fileDate(date: string) {
+export function fileDate(date: string) {
   const [year, month, day] = date.split('-')
   return year && month && day ? `${day}-${month}-${year}` : date
 }
@@ -380,18 +382,20 @@ export function prepareNearDateReport(rows: ComparedProduct[], products: Product
   const prepared = rows.flatMap((row) => {
     if (!row.current) return []
     const product = products.find((item) => item.id === row.productId)
-    const grouped = new Map<string, NearDateReportLot>()
+    const grouped = new Map<string, NearDateReportLot & { quantityText: string }>()
     for (const lot of row.current.lots) {
       const quantityPacks = product ? lotQuantityInPacks(lot, product) : lot.unit === 'gói' ? lot.quantity : null
+      const quantityText = quantityBreakdownText(lot)
       const key = `${lot.productionDate}|${lot.datePercent}`
       const existing = grouped.get(key)
       if (existing) {
         existing.quantityPacks = existing.quantityPacks === null || quantityPacks === null ? null : existing.quantityPacks + quantityPacks
+        existing.quantityText += ` + ${quantityText}`
       } else {
-        grouped.set(key, { productionDate: lot.productionDate, quantityPacks, datePercent: lot.datePercent })
+        grouped.set(key, { productionDate: lot.productionDate, quantityPacks, datePercent: lot.datePercent, quantityText })
       }
     }
-    const lots = [...grouped.values()].sort((a, b) => a.productionDate.localeCompare(b.productionDate) || a.datePercent - b.datePercent)
+    const lots = [...grouped.values()].map(({ quantityText, ...lot }): NearDateReportLot => lot.quantityPacks === null ? { ...lot, quantityText } : lot).sort((a, b) => a.productionDate.localeCompare(b.productionDate) || a.datePercent - b.datePercent)
     return [{
       productCode: row.productCode,
       productName: row.productName,
@@ -408,7 +412,7 @@ export function prepareNearDateReport(rows: ComparedProduct[], products: Product
   return sortedReportByGroup(prepared)
 }
 
-function triggerDownload(blob: Blob, filename: string) {
+export function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url

@@ -49,6 +49,25 @@ export function saleOrderNumbers(note: string) {
   return saleOrderMatches(foldText(note.normalize('NFC'))).map((match) => match.value)
 }
 
+/** The admin note is bold throughout, so only its SOs are set apart. */
+export function adminNoteRuns(note: string): SaleNoteRun[] {
+  const text = note.normalize('NFC')
+  const orders = saleOrderMatches(foldText(text))
+  const runs: SaleNoteRun[] = []
+  let position = 0
+  orders.forEach((order, index) => {
+    if (order.start > position) runs.push({ text: text.slice(position, order.start), bold: true })
+    const last = runs.at(-1)
+    const next = orders[index + 1]
+    const end = next && SALE_ORDER_JOINER.test(text.slice(order.end, next.start)) ? next.start : order.end
+    if (last?.saleOrder) last.text += text.slice(order.start, end)
+    else runs.push({ text: text.slice(order.start, end), bold: true, saleOrder: true })
+    position = end
+  })
+  if (position < text.length) runs.push({ text: text.slice(position), bold: true })
+  return runs
+}
+
 function clauseRanges(folded: string) {
   const starts = [0, ...[...folded.matchAll(CLAUSE_BOUNDARY)].map((match) => match.index + match[0].length)]
   return starts.map((start, index) => [start, starts[index + 1] ?? folded.length] as const)
