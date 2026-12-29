@@ -63,6 +63,14 @@ describe('createNearDateExcelBlob', () => {
     expect(headers(workbook.getWorksheet('Cận date')!, 3).slice(-2)).toEqual(['Tổng SL của mã (gói)', 'Ghi chú Sale'])
   })
 
+  it('ghi cột Kho ngoài ở cả hai sheet, chỉ khi có mã còn cận date ở kho ngoài', async () => {
+    const workbook = await open([{ ...report[0], outsideWarehouse: true }, report[1]])
+    const view = workbook.getWorksheet('Cận date')!, data = workbook.getWorksheet('Dữ liệu lọc')!
+    expect([view.getCell('I3').value, view.getCell('I5').value, view.getCell('I6').master.address, view.getCell('I7').value]).toEqual(['Kho ngoài', 'Còn cận date', 'I5', null])
+    expect([1, 2, 3, 4].map((row) => data.getCell(`I${row}`).value)).toEqual(['Kho ngoài', 'Còn cận date', 'Còn cận date', null])
+    expect(headers((await open(report)).getWorksheet('Cận date')!, 3)).not.toContain('Kho ngoài')
+  })
+
   it('giữ số lượng theo đơn vị đã nhập khi mã chưa quy đổi được ra gói', () => {
     const product: Product = { id: 'p', productCode: 'P', productName: '', vietnameseName: '', aliases: [], productGroup: 'chilled', active: true, packaging: { type: 'basket-bag', note: '' } }
     const lot = { productionDate: '2026-10-01', quantity: 2, unit: 'rổ', datePercent: 40 }

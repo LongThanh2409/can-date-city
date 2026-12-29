@@ -86,6 +86,8 @@ export interface DateRecord {
   adminNote?: string
   /** Set by an admin: Sale accounts do not see this record, but it stays on the table and the printed sheet, set apart at the end. */
   hiddenFromSale?: boolean
+  /** Set by an admin: the outside warehouse also holds near-date stock of this product. Shown on the table and in Excel, not on the Word or PDF sheet. */
+  outsideWarehouse?: boolean
   saleWorkflow?: SaleWorkflow
   lots: Lot[]
   createdAt?: Timestamp

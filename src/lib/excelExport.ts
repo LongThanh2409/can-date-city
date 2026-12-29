@@ -15,6 +15,8 @@ const NOTE_FILL = 'FFFFF7D6'
 const HIDDEN_FILL = 'FFEDE9FE'
 const HIDDEN_INK = 'FF5B21B6'
 const INK = 'FF0F172A'
+const OUTSIDE_FILL = 'FFFFEDD5'
+const OUTSIDE_INK = 'FFC2410C'
 const BORDER = 'FF94A3B8'
 /** Same threshold as the "Cần chú ý hôm nay" list. */
 const LOW_PERCENT = 0.3
@@ -39,6 +41,8 @@ function codeColumnWidth(report: NearDateReportProduct[]) {
   return Math.min(60, Math.max(16, ...report.map((item) => Math.ceil(item.productCode.length * 1.35) + 4)))
 }
 
+const OUTSIDE_TEXT = 'Còn cận date'
+const hasOutsideWarehouse = (report: NearDateReportProduct[]) => report.some((item) => item.outsideWarehouse)
 const newLabel = (item: NearDateReportProduct) => item.isNewDate ? 'MỚI' : 'KHÔNG MỚI'
 // Only one name column: a product without a product name still shows its Vietnamese name instead of a blank cell.
 const nameText = (item: NearDateReportProduct) => item.productName || item.vietnameseName
@@ -62,6 +66,12 @@ function writePercent(cell: Cell, lot: NearDateReportLot) {
   if (!Number.isFinite(lot.datePercent)) return
   cell.value = Math.round(lot.datePercent * 100) / 10_000
   cell.numFmt = Number.isInteger(lot.datePercent) ? '0%' : '0.00%'
+}
+
+function markOutsideWarehouse(cell: Cell) {
+  cell.value = OUTSIDE_TEXT
+  cell.font = { name: FONT, size: 10, bold: true, color: { argb: OUTSIDE_INK } }
+  cell.fill = solid(OUTSIDE_FILL)
 }
 
 function styleHeader(sheet: Worksheet, rowNumber: number, columns: Column[]) {
@@ -102,6 +112,7 @@ function fillViewSheet(sheet: Worksheet, report: NearDateReportProduct[], date: 
     { key: 'quantity', header: 'Số lượng cận date (gói)', width: 14, align: 'right' },
     { key: 'percent', header: '% date', width: 9, align: 'center' },
     { key: 'total', header: 'Tổng SL của mã (gói)', width: 14, align: 'right' },
+    ...(hasOutsideWarehouse(report) ? [{ key: 'outside', header: 'Kho ngoài', width: 14, align: 'center' as const }] : []),
     { key: 'saleNote', header: 'Ghi chú Sale', width: 46 },
     ...(withAdminNote ? [{ key: 'adminNote', header: 'Ghi chú lưu ý', width: 30 }] : []),
   ]
@@ -181,6 +192,7 @@ function fillViewSheet(sheet: Worksheet, report: NearDateReportProduct[], date: 
       total.numFmt = lots.every((lot) => Number.isInteger(lot.quantityPacks)) ? '#,##0' : '#,##0.##'
     }
     if (!item.hiddenFromSale) total.fill = solid(TOTAL_FILL)
+    if (item.outsideWarehouse) markOutsideWarehouse(row.getCell(at('outside')))
     if (item.saleNote) {
       row.getCell(at('saleNote')).value = richText(saleNoteRuns(emphasis, item))
       if (!item.hiddenFromSale) row.getCell(at('saleNote')).fill = solid(NOTE_FILL)
@@ -207,6 +219,7 @@ function fillDataSheet(sheet: Worksheet, report: NearDateReportProduct[], date: 
     { key: 'productionDate', header: 'NSX', width: 13, align: 'center' },
     { key: 'quantity', header: 'Số lượng cận date (gói)', width: 17, align: 'right' },
     { key: 'percent', header: '% date', width: 11, align: 'center' },
+    ...(hasOutsideWarehouse(report) ? [{ key: 'outside', header: 'Kho ngoài', width: 15, align: 'center' as const }] : []),
     { key: 'saleNote', header: 'Ghi chú Sale', width: 50 },
     ...(withAdminNote ? [{ key: 'adminNote', header: 'Ghi chú lưu ý', width: 34 }] : []),
     ...(withHidden ? [{ key: 'hidden', header: 'Hiển thị với Sale', width: 16, align: 'center' as const }] : []),
@@ -229,6 +242,7 @@ function fillDataSheet(sheet: Worksheet, report: NearDateReportProduct[], date: 
       cell.alignment = { horizontal: column.align ?? 'left', vertical: 'middle', wrapText: true, indent: column.align === 'center' ? 0 : 1 }
       if (item.hiddenFromSale) cell.fill = solid(HIDDEN_FILL)
     })
+    if (item.outsideWarehouse) markOutsideWarehouse(row.getCell(at('outside')))
     row.getCell(at('code')).numFmt = '@'
     row.getCell(at('date')).numFmt = 'dd/mm/yyyy'
     row.getCell(at('productionDate')).numFmt = 'dd/mm/yyyy'

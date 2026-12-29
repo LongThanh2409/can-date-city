@@ -136,6 +136,12 @@ describe('prepareNearDateReport', () => {
     files.forEach((file) => expect(file.size).toBeGreaterThan(5_000))
   }, 20_000)
 
+  it('chuyển trạng thái kho ngoài sang báo cáo mà không đổi nhóm trên phiếu', () => {
+    const [item] = prepareNearDateReport([{ ...row, current: { ...current, outsideWarehouse:true } }], [product])
+    expect(item.outsideWarehouse).toBe(true)
+    expect(reportGroupLabel(item)).toBe('Hàng thường')
+  })
+
   it('không xuất mã chỉ có ở ngày so sánh', () => {
     expect(prepareNearDateReport([{ ...row, current: undefined }], [product])).toEqual([])
   })

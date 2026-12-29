@@ -1,5 +1,8 @@
 import type { Lot, PackagingType, Product, ProductGroup, ProductPackaging, QuantityBreakdown, QuantityUnitKey } from '../types'
 
+/** Shown to everyone, Sale included, next to a product that also has near-date stock in the outside warehouse. */
+export const OUTSIDE_WAREHOUSE_LABEL = 'KHO NGOÀI CÒN CẬN DATE'
+
 export const PRODUCT_GROUP_LABELS: Record<ProductGroup, string> = {
   ambient: 'Hàng thường',
   chilled: 'Hàng chill',

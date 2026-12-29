@@ -24,6 +24,8 @@ export type NearDateReportProduct = {
   adminNote?: string
   /** Hidden from Sale accounts: printed in its own run at the end of the sheet, shaded. */
   hiddenFromSale?: boolean
+  /** The outside warehouse also has near-date stock: written in Excel only, never on the Word or PDF sheet. */
+  outsideWarehouse?: boolean
   isNewDate: boolean
   lots: NearDateReportLot[]
 }
@@ -403,6 +405,7 @@ export function prepareNearDateReport(rows: ComparedProduct[], products: Product
       packaging: product ? packagingSummary(product) : 'Chưa bổ sung quy cách',
       productGroup: product ? PRODUCT_GROUP_LABELS[product.productGroup] : 'Chưa phân nhóm',
       hiddenFromSale: Boolean(row.current.hiddenFromSale),
+      outsideWarehouse: Boolean(row.current.outsideWarehouse),
       saleNote: row.current.saleNote?.trim() ?? '',
       adminNote: includeAdminNote ? row.current.adminNote?.trim() ?? '' : '',
       isNewDate: row.current.isNewDate,

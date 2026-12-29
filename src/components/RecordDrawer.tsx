@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, Copy, EyeOff, Plus, Save, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Copy, EyeOff, Plus, Save, Trash2, Warehouse, X } from 'lucide-react'
 import { lotWarnings } from '../domain/lotWarnings'
 import { validateLots } from '../domain/validation'
 import { formatDate } from '../lib/date'
-import { PRODUCT_GROUP_LABELS, lotQuantityInPacks, lotsTotalInPacks, lotsTotalText, packagingSummary, quantityBreakdownFromLot, quantityBreakdownToPacks, quantityEntryUnits } from '../domain/product'
+import { OUTSIDE_WAREHOUSE_LABEL, PRODUCT_GROUP_LABELS, lotQuantityInPacks, lotsTotalInPacks, lotsTotalText, packagingSummary, quantityBreakdownFromLot, quantityBreakdownToPacks, quantityEntryUnits } from '../domain/product'
 import { ESTIMATE_MAX_PERCENT, REFERENCE_TOLERANCE, estimateShelfLifeDays, formatReferencePercent, referenceDatePercent, referenceDeviation } from '../domain/shelfLife'
 import { deleteDateRecord, saveDateRecord, updateProductShelfLife } from '../services/firestore'
 import { LotWarningNotes } from './LotWarningNotes'
@@ -58,6 +58,7 @@ export function RecordDrawer({ product, chatDate, current, previous, previousDat
   const [checkedLots, setCheckedLots] = useState(lots)
   const [isNewDate, setIsNewDate] = useState<boolean | null>(current ? current.isNewDate : null)
   const [hiddenFromSale, setHiddenFromSale] = useState(Boolean(current?.hiddenFromSale))
+  const [outsideWarehouse, setOutsideWarehouse] = useState(Boolean(current?.outsideWarehouse))
   // Oldest production date first, so the reference lots read in the same order they are shipped.
   const previousLotsByDate = useMemo(()=>[...(previous?.lots ?? [])].sort((a,b)=>a.productionDate.localeCompare(b.productionDate)),[previous])
   const warnings = useMemo(()=>lotWarnings({ chatDate, lots:checkedLots, isNewDate, history, product }),[chatDate,checkedLots,isNewDate,history,product])
@@ -100,7 +101,7 @@ export function RecordDrawer({ product, chatDate, current, previous, previousDat
     if (isNewDate === null || validation.length) return
     setBusy(true)
     const id = `${chatDate}_${product.id}`
-    const record = { id, chatDate, productId: product.id, productCode: product.productCode, productName: product.productName, vietnameseName: product.vietnameseName, isNewDate, priorityOrder: current?.priorityOrder, saleNote: current?.saleNote ?? '', adminNote: current?.adminNote ?? '', hiddenFromSale, saleWorkflow: current?.saleWorkflow ?? { status:'pending' as const, priority:'normal' as const }, lots, createdBy: current?.createdBy ?? userId, updatedBy: userId }
+    const record = { id, chatDate, productId: product.id, productCode: product.productCode, productName: product.productName, vietnameseName: product.vietnameseName, isNewDate, priorityOrder: current?.priorityOrder, saleNote: current?.saleNote ?? '', adminNote: current?.adminNote ?? '', hiddenFromSale, outsideWarehouse, saleWorkflow: current?.saleWorkflow ?? { status:'pending' as const, priority:'normal' as const }, lots, createdBy: current?.createdBy ?? userId, updatedBy: userId }
     try { await saveDateRecord({ record, expectedUpdatedAt, force }); setDirty(false); notify('Firestore đã xác nhận lưu dữ liệu.'); onClose() }
     catch (error) {
       if (error instanceof Error && error.message === 'CONFLICT') {
@@ -121,6 +122,10 @@ export function RecordDrawer({ product, chatDate, current, previous, previousDat
           </div>
           <p className={`mt-2 text-xs ${isNewDate===null?'font-semibold text-amber-800':'text-slate-500'}`}>{isNewDate===null?'Chưa chọn trạng thái. Bạn phải chọn một mục trước khi lưu.':'Trạng thái do người nhập chủ động chọn, độc lập với phát hiện lô mới.'}</p>
         </fieldset>
+        <label className={`mb-6 flex cursor-pointer items-start gap-3 rounded-xl border-2 p-4 transition ${outsideWarehouse?'border-orange-500 bg-orange-50':'border-slate-200 bg-white'}`}>
+          <input className="mt-0.5 h-5 w-5 shrink-0 accent-orange-600" type="checkbox" checked={outsideWarehouse} onChange={(event)=>{setOutsideWarehouse(event.target.checked);setDirty(true)}}/>
+          <span><span className={`flex items-center gap-1.5 text-sm font-bold ${outsideWarehouse?'text-orange-900':'text-slate-800'}`}><Warehouse className="shrink-0" size={17}/>Kho ngoài có cận date</span><span className="mt-0.5 block text-xs text-slate-600">{outsideWarehouse?`Bảng hiện nhãn "${OUTSIDE_WAREHOUSE_LABEL}" ở mã này${hiddenFromSale?' (Sale không thấy vì mã đang ẩn với Sale)':', Sale cũng thấy'}. Excel có ghi, phiếu Word và PDF không ghi.`:'Tích vào nếu mã này còn hàng cận date ở kho ngoài.'}</span></span>
+        </label>
         <label className={`mb-6 flex cursor-pointer items-center justify-between gap-4 rounded-xl border-2 p-4 transition ${hiddenFromSale?'border-violet-500 bg-violet-50':'border-slate-200 bg-white'}`}>
           <span className="flex items-start gap-3"><EyeOff className={`mt-0.5 shrink-0 ${hiddenFromSale?'text-violet-700':'text-slate-400'}`} size={20}/><span><span className={`block text-sm font-bold ${hiddenFromSale?'text-violet-900':'text-slate-800'}`}>Ẩn với Sale {hiddenFromSale&&<span className="ml-1 rounded bg-violet-600 px-1.5 py-0.5 text-[10px] text-white">{HIDDEN_FROM_SALE_LABEL}</span>}</span><span className="mt-0.5 block text-xs text-slate-600">{hiddenFromSale?'Tài khoản Sale không thấy mã này. Admin và người xem vẫn thấy trên bảng (tô tím); phiếu in vẫn có, xếp riêng ở cuối và tô nổi bật.':'Đang tắt: Sale thấy mã này như bình thường.'}</span></span></span>
           <input className="peer sr-only" type="checkbox" role="switch" checked={hiddenFromSale} onChange={(event)=>{setHiddenFromSale(event.target.checked);setDirty(true)}}/>

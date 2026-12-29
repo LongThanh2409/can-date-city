@@ -37,6 +37,13 @@ Các giả định nghiệp vụ:
 - Phiếu in/Word/PDF vẫn có các mã này, xếp thành nhóm riêng ở **cuối phiếu**, ô tên và ô nhóm tô nền (tím khi in màu, xám khi in trắng đen), có nhãn **■ ẨN VỚI SALE**.
 - Việc ẩn làm ở giao diện: dữ liệu vẫn được tải về trình duyệt của Sale, Firestore Rules chưa chặn đọc. Sao chép ngày giữ nguyên trạng thái ẩn.
 
+## Kho ngoài có cận date
+
+- Trong vùng nhập cận date, admin tích ô **Kho ngoài có cận date** cho từng mã của từng ngày (trường `outsideWarehouse`).
+- Mọi tài khoản, kể cả Sale, thấy nhãn cam **KHO NGOÀI CÒN CẬN DATE** dưới mã sản phẩm (trên điện thoại: trong thẻ của mã) và tổng số mã như vậy ở đầu bảng.
+- Excel có thêm cột **Kho ngoài** khi có ít nhất một mã được tích. Phiếu in, Word và PDF không ghi thông tin này.
+- Sao chép ngày giữ nguyên ô đã tích.
+
 ## Tab Cận date NM2 (nhà máy 2)
 
 - Chỉ lưu **ảnh** cận date của nhà máy 2, không có bảng số liệu, ghi chú hay đối chiếu.
