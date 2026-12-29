@@ -124,3 +124,13 @@ describe('so với ngày trước đó', () => {
     expect(codes({ isNewDate: false, lots: [lot('2026-09-01', 36)], history: steady })).toEqual([])
   })
 })
+
+describe('số lượng của mã chỉ thùng', () => {
+  const product = { packaging: { type: 'carton-only' as const, note: '' } }
+  it('báo theo thùng và không so thùng với gói', () => {
+    const before = [record('2026-11-05', [lot('2026-09-01', 64, { quantity: 5, unit: 'thùng' })])]
+    const grew = lotWarnings({ chatDate: '2026-11-06', isNewDate: false, history: before, product, lots: [lot('2026-09-01', 64, { quantity: 8, unit: 'thùng' })] })
+    expect(grew.map((warning) => warning.message)).toEqual(['Đã chọn "Không có mới" nhưng số lượng tăng từ 5 lên 8 thùng.'])
+    expect(codes({ isNewDate: false, history: before, product, lots: [lot('2026-09-01', 64, { quantity: 80 })] })).toEqual([])
+  })
+})

@@ -56,10 +56,19 @@ function richText(runs: { text: string; bold: boolean; saleOrder?: boolean }[]):
   return { richText: runs.map(({ text, bold, saleOrder }) => ({ text, font: { name: FONT, size: 10, bold, color: { argb: saleOrder ? `FF${SALE_ORDER_INK}` : INK } } })) }
 }
 
-function writeQuantity(cell: Cell, lot: NearDateReportLot) {
+const lotNumber = (lot: NearDateReportLot) => lot.wholeQuantity?.value ?? lot.quantityPacks
+const lotUnit = (lot: NearDateReportLot) => lot.wholeQuantity?.unit ?? (lot.quantityPacks === null ? '' : 'gói')
+
+/** Whole cartons and boxes stay numbers; their unit is part of the number format where there is no unit column. */
+function quantityFormat(lots: NearDateReportLot[], withUnit: boolean) {
+  const number = lots.every((lot) => Number.isInteger(lotNumber(lot) ?? 0)) ? '#,##0' : '#,##0.##'
+  return withUnit && lots[0]?.wholeQuantity ? `${number}" ${lotUnit(lots[0])}"` : number
+}
+
+function writeQuantity(cell: Cell, lot: NearDateReportLot, withUnit: boolean) {
   // Without a pack conversion the entered units are written as text rather than dropped.
-  cell.value = lot.quantityPacks ?? lot.quantityText ?? null
-  cell.numFmt = lot.quantityPacks === null || Number.isInteger(lot.quantityPacks) ? '#,##0' : '#,##0.##'
+  cell.value = lotNumber(lot) ?? lot.quantityText ?? null
+  cell.numFmt = quantityFormat([lot], withUnit)
 }
 
 function writePercent(cell: Cell, lot: NearDateReportLot) {
@@ -174,7 +183,7 @@ function fillViewSheet(sheet: Worksheet, report: NearDateReportProduct[], date: 
       })
       row.getCell(at('productionDate')).value = excelDate(lot.productionDate)
       row.getCell(at('productionDate')).numFmt = 'dd/mm/yyyy'
-      writeQuantity(row.getCell(at('quantity')), lot)
+      writeQuantity(row.getCell(at('quantity')), lot, true)
       writePercent(row.getCell(at('percent')), lot)
     })
 
@@ -186,10 +195,10 @@ function fillViewSheet(sheet: Worksheet, report: NearDateReportProduct[], date: 
     row.getCell(at('isNew')).value = newLabel(item)
     row.getCell(at('isNew')).font = { name: FONT, size: 10, bold: item.isNewDate, color: { argb: item.isNewDate ? BRAND : INK } }
     const total = row.getCell(at('total'))
-    // A partial sum would look complete, so a product with an unconverted lot has no total.
-    if (lots.every((lot) => lot.quantityPacks !== null)) {
-      total.value = { formula: `SUM(${quantityLetter}${first}:${quantityLetter}${last})`, result: lots.reduce((sum, lot) => sum + lot.quantityPacks!, 0) }
-      total.numFmt = lots.every((lot) => Number.isInteger(lot.quantityPacks)) ? '#,##0' : '#,##0.##'
+    // A partial sum would look complete, so a product with an unconverted lot or with mixed units has no total.
+    if (lots.every((lot) => lotNumber(lot) !== null && lotUnit(lot) === lotUnit(lots[0]))) {
+      total.value = { formula: `SUM(${quantityLetter}${first}:${quantityLetter}${last})`, result: lots.reduce((sum, lot) => sum + lotNumber(lot)!, 0) }
+      total.numFmt = quantityFormat(lots, true)
     }
     if (!item.hiddenFromSale) total.fill = solid(TOTAL_FILL)
     if (item.outsideWarehouse) markOutsideWarehouse(row.getCell(at('outside')))
@@ -210,6 +219,8 @@ function fillViewSheet(sheet: Worksheet, report: NearDateReportProduct[], date: 
 /** Flat sheet: every NSX row carries all product details and nothing is merged, so filter, sort and pivot all work. */
 function fillDataSheet(sheet: Worksheet, report: NearDateReportProduct[], date: string, withAdminNote: boolean) {
   const withHidden = report.some((item) => item.hiddenFromSale)
+  // Cartons and boxes next to packs need their own unit column, so a filter or a pivot can keep them apart.
+  const withUnits = report.some((item) => item.lots.some((lot) => lot.wholeQuantity))
   const columns: Column[] = [
     { key: 'date', header: 'Ngày chát', width: 13, align: 'center' },
     { key: 'group', header: 'Nhóm hàng', width: 20 },
@@ -217,7 +228,8 @@ function fillDataSheet(sheet: Worksheet, report: NearDateReportProduct[], date: 
     { key: 'name', header: 'Tên sản phẩm', width: 40 },
     { key: 'isNew', header: 'Có mới?', width: 15, align: 'center' },
     { key: 'productionDate', header: 'NSX', width: 13, align: 'center' },
-    { key: 'quantity', header: 'Số lượng cận date (gói)', width: 17, align: 'right' },
+    { key: 'quantity', header: withUnits ? 'Số lượng cận date' : 'Số lượng cận date (gói)', width: 17, align: 'right' },
+    ...(withUnits ? [{ key: 'unit', header: 'Đơn vị', width: 10, align: 'center' as const }] : []),
     { key: 'percent', header: '% date', width: 11, align: 'center' },
     ...(hasOutsideWarehouse(report) ? [{ key: 'outside', header: 'Kho ngoài', width: 15, align: 'center' as const }] : []),
     { key: 'saleNote', header: 'Ghi chú Sale', width: 50 },
@@ -232,7 +244,7 @@ function fillDataSheet(sheet: Worksheet, report: NearDateReportProduct[], date: 
     const row = sheet.getRow(rowNumber)
     const values: Record<string, string | Date | null> = {
       date: excelDate(date), group: item.productGroup, code: item.productCode, name: nameText(item),
-      isNew: newLabel(item), productionDate: excelDate(lot.productionDate), saleNote: item.saleNote, adminNote: item.adminNote ?? '', hidden: item.hiddenFromSale ? HIDDEN_FROM_SALE_LABEL : 'Hiện',
+      isNew: newLabel(item), productionDate: excelDate(lot.productionDate), unit: lotUnit(lot), saleNote: item.saleNote, adminNote: item.adminNote ?? '', hidden: item.hiddenFromSale ? HIDDEN_FROM_SALE_LABEL : 'Hiện',
     }
     columns.forEach((column, index) => {
       const cell = row.getCell(index + 1)
@@ -246,7 +258,7 @@ function fillDataSheet(sheet: Worksheet, report: NearDateReportProduct[], date: 
     row.getCell(at('code')).numFmt = '@'
     row.getCell(at('date')).numFmt = 'dd/mm/yyyy'
     row.getCell(at('productionDate')).numFmt = 'dd/mm/yyyy'
-    writeQuantity(row.getCell(at('quantity')), lot)
+    writeQuantity(row.getCell(at('quantity')), lot, !withUnits)
     writePercent(row.getCell(at('percent')), lot)
     const lines = Math.max(...columns.map((column) => { const value = values[column.key]; return typeof value === 'string' && value ? wrappedLines(value, column.width) : 1 }))
     row.height = Math.min(MAX_ROW_HEIGHT, Math.max(18, lines * LINE_HEIGHT + 4))

@@ -142,6 +142,15 @@ describe('prepareNearDateReport', () => {
     expect(reportGroupLabel(item)).toBe('Hàng thường')
   })
 
+  it('mã chỉ hộp giữ đơn vị hộp và tạo được Word, PDF', async () => {
+    const boxOnly: Product = { ...product, packaging: { type:'box-only', note:'' } }
+    const lots = [1, 2].map((quantity) => ({ lotId:String(quantity), productionDate:'2026-10-01', quantity, unit:'hộp', quantityBreakdown:{ boxes:quantity }, datePercent:40, lotLabel:`L${quantity}` }))
+    const report = prepareNearDateReport([{ ...row, current: { ...current, lots } }], [boxOnly])
+    expect(report[0].lots).toEqual([{ productionDate:'2026-10-01', quantityPacks:null, datePercent:40, wholeQuantity:{ value:3, unit:'hộp' } }])
+    const files = await Promise.all([createNearDateWordBlob(report,'2026-10-22'), createNearDatePdfBlob(report,'2026-10-22')])
+    files.forEach((file) => expect(file.size).toBeGreaterThan(5_000))
+  }, 20_000)
+
   it('không xuất mã chỉ có ở ngày so sánh', () => {
     expect(prepareNearDateReport([{ ...row, current: undefined }], [product])).toEqual([])
   })

@@ -24,7 +24,7 @@ Firebase Authentication
 Các giả định nghiệp vụ:
 
 - `productCode` được chuẩn hóa chữ hoa; ID sản phẩm tạo từ mã và mã không đổi sau khi tạo.
-- Mỗi sản phẩm có nhóm hàng (`ambient`, `chilled`, `sterilized-sausage`, `frozen`). Hàng thường dùng `carton-only`, `carton-pack` hoặc `carton-bag-pack`; hàng chill dùng `basket-bag-pack` (rổ → túi → gói); xúc xích tiệt trùng dùng `box-bag-pack` hoặc `box-pack`; hàng đông lạnh dùng `carton-pack` (thùng → gói). Sản phẩm cũ chưa có các trường này được đọc với mặc định **Hàng thường · Chỉ thùng**.
+- Mỗi sản phẩm có nhóm hàng (`ambient`, `chilled`, `sterilized-sausage`, `frozen`). Hàng thường dùng `carton-only`, `box-only`, `carton-pack` hoặc `carton-bag-pack`; hàng chill dùng `basket-bag-pack` (rổ → túi → gói); xúc xích tiệt trùng dùng `box-bag-pack` hoặc `box-pack`; hàng đông lạnh dùng `carton-pack` (thùng → gói). Sản phẩm cũ chưa có các trường này được đọc với mặc định **Hàng thường · Chỉ thùng**.
 - Hai lô khớp nhau khi có cùng `productionDate` và `lotLabel` sau khi chuẩn hóa chữ thường. Nếu cùng ngày sản xuất có nhiều lô, mọi lô phải có nhãn khác nhau.
 - Đơn vị chỉ được coi là tương thích khi chuỗi đơn vị giống nhau (không tự quy đổi kg/thùng/hộp).
 - “Không còn ghi nhận” không có nghĩa là hết hàng. Chỉ số lượng `0` do người dùng nhập mới là số 0 xác nhận.
@@ -187,6 +187,8 @@ Danh mục sản phẩm vẫn hỗ trợ xuất Excel để quản trị dữ li
 File Excel có hai sheet: **Cận date** (gộp ô theo mã, chia theo nhóm hàng, có tổng số lượng từng mã, in A4 ngang) và **Dữ liệu lọc** (mỗi dòng NSX đủ thông tin, không gộp ô, để lọc và sắp xếp). Cột ghi chú lưu ý chỉ có khi admin xuất. Lô chưa quy đổi được ra gói thì ghi theo đơn vị đã nhập, ví dụ `2 rổ + 3 túi`.
 
 Số lượng cận date được chuẩn hóa về **gói**. Khi quy cách có đủ hệ số, form nhập cho phép cộng đồng thời nhiều đơn vị (ví dụ `2 rổ + 3 túi + 2 gói`) và tự lưu tổng số gói; bảng và file xuất chỉ hiển thị số lượng gói.
+
+Mã có quy cách **Chỉ thùng** hoặc **Chỉ hộp** không quy đổi ra gói: số lượng nhập, lưu và hiển thị theo thùng hoặc hộp ở mọi nơi (bảng, tin nhắn gửi Sale, Excel, Word, PDF). Vì **Chỉ thùng** cũng là mặc định của mã chưa khai báo quy cách, form nhập của các mã này vẫn có thêm ô **gói**; mỗi lô chỉ nhập một trong hai đơn vị. Lô cũ đã lưu theo gói vẫn hiện là gói cho đến khi được sửa. Kiểu **Chỉ hộp** chỉ lưu được sau khi deploy Firestore Rules: `firebase deploy --only firestore:rules`.
 
 ## Triển khai Vercel
 

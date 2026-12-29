@@ -83,17 +83,18 @@ export async function downloadProductTemplate() {
     { productCode: 'SP003', productName: 'Frozen product', vietnameseName: 'Sản phẩm đông lạnh', productGroup: 'Hàng đông lạnh', packagingType: 'Thùng → gói', packsPerCarton: 20, aliases: 'đông, thùng', active: 'Có' },
     { productCode: 'SP004', productName: 'Sterilized sausage bags', vietnameseName: 'Xúc xích hộp túi gói', productGroup: 'Xúc xích tiệt trùng', packagingType: 'Hộp → túi → gói', bagsPerBox: 4, packsPerBag: 8, aliases: 'xúc xích, tiệt trùng', active: 'Có' },
     { productCode: 'SP005', productName: 'Sterilized sausage packs', vietnameseName: 'Xúc xích hộp gói', productGroup: 'Xúc xích tiệt trùng', packagingType: 'Hộp → gói', packsPerBox: 24, aliases: 'xúc xích, hộp', active: 'Có' },
+    { productCode: 'SP006', productName: 'Box only product', vietnameseName: 'Sản phẩm chỉ tính hộp', productGroup: 'Hàng thường', packagingType: 'Chỉ hộp', packagingNote: 'Không quy đổi ra gói', aliases: 'hộp', active: 'Có' },
   ])
   const header = sheet.getRow(1)
   header.font = { bold: true, color: { argb: 'FFFFFFFF' } }
   header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F766E' } }
   header.alignment = { vertical: 'middle' }
   header.height = 24
-  sheet.autoFilter = 'A1:O6'
+  sheet.autoFilter = 'A1:O7'
   sheet.getColumn(1).numFmt = '@'
   for (let row = 2; row <= 500; row++) {
     sheet.getCell(`D${row}`).dataValidation = { type: 'list', allowBlank: true, formulae: ['"Hàng thường,Hàng chill,Xúc xích tiệt trùng,Hàng đông lạnh"'] }
-    sheet.getCell(`E${row}`).dataValidation = { type: 'list', allowBlank: true, formulae: ['"Chỉ thùng,Thùng → gói,Thùng → túi → gói,Rổ / túi,Rổ → túi → gói,Hộp → túi → gói,Hộp → gói"'] }
+    sheet.getCell(`E${row}`).dataValidation = { type: 'list', allowBlank: true, formulae: ['"Chỉ thùng,Chỉ hộp,Thùng → gói,Thùng → túi → gói,Rổ / túi,Rổ → túi → gói,Hộp → túi → gói,Hộp → gói"'] }
     sheet.getCell(`N${row}`).dataValidation = { type: 'list', allowBlank: true, formulae: ['"Có,Không"'] }
   }
   const guide = workbook.addWorksheet('Hướng dẫn')
@@ -104,14 +105,14 @@ export async function downloadProductTemplate() {
     ['Tên sản phẩm', 'Không bắt buộc. Có thể bổ sung sau.'],
     ['Tên tiếng Việt', 'Không bắt buộc. Có thể bổ sung sau.'],
     ['Nhóm hàng', 'Không bắt buộc; để trống sẽ dùng Hàng thường. Nếu nhập, chọn một trong: Hàng thường, Hàng chill, Xúc xích tiệt trùng, Hàng đông lạnh.'],
-    ['Kiểu quy cách', 'Không bắt buộc; để trống sẽ dùng Chỉ thùng. Nếu nhập, chọn một trong: Chỉ thùng, Thùng → gói, Thùng → túi → gói, Rổ / túi, Rổ → túi → gói, Hộp → túi → gói, Hộp → gói.'],
+    ['Kiểu quy cách', 'Không bắt buộc; để trống sẽ dùng Chỉ thùng. Nếu nhập, chọn một trong: Chỉ thùng, Chỉ hộp, Thùng → gói, Thùng → túi → gói, Rổ / túi, Rổ → túi → gói, Hộp → túi → gói, Hộp → gói. Chỉ thùng và Chỉ hộp: số lượng tính theo thùng hoặc hộp, không quy ra gói.'],
     ['Các cột số lượng quy cách', 'Không bắt buộc. Nếu nhập thì phải là số nguyên lớn hơn 0; có thể để trống và bổ sung sau.'],
     ['Nhóm hàng và quy cách', 'Độc lập với nhau. Mọi nhóm hàng đều có thể sử dụng bất kỳ kiểu quy cách nào.'],
     ['Ghi chú quy cách', 'Không bắt buộc. Ví dụ: gói 500g, thùng 2 lớp.'],
     ['Từ khóa', 'Không bắt buộc. Nhiều từ khóa cách nhau bằng dấu phẩy hoặc dấu chấm phẩy.'],
     ['Hoạt động', 'Nhập Có hoặc Không. Để trống được hiểu là Có.'],
     ['HSD (ngày)', 'Không bắt buộc. Số ngày hạn sử dụng (số nguyên lớn hơn 0), dùng để hiện % date tham khảo. Để trống thì giữ nguyên HSD đang có của mã.'],
-    ['Lưu ý', 'Giữ nguyên tên các cột ở dòng đầu. Xóa năm dòng mẫu trước khi nhập dữ liệu thật.'],
+    ['Lưu ý', 'Giữ nguyên tên các cột ở dòng đầu. Xóa sáu dòng mẫu trước khi nhập dữ liệu thật.'],
   ])
   guide.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } }
   guide.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F766E' } }
@@ -136,7 +137,7 @@ const packagingSummaryForExport = (product: Product) => {
   if (normalized.packaging.type === 'basket-bag-pack') return `1 rổ = ${normalized.packaging.bagsPerBasket ?? ''} túi; 1 túi = ${normalized.packaging.packsPerBag ?? ''} gói`
   if (normalized.packaging.type === 'box-bag-pack') return `1 hộp = ${normalized.packaging.bagsPerBox ?? ''} túi; 1 túi = ${normalized.packaging.packsPerBag ?? ''} gói`
   if (normalized.packaging.type === 'box-pack') return `1 hộp = ${normalized.packaging.packsPerBox ?? ''} gói`
-  return 'Chỉ thùng'
+  return PACKAGING_TYPE_LABELS[normalized.packaging.type]
 }
 
 export function exportComparison(rows: ComparedProduct[], currentDate: string, compareDate: string, type: 'csv' | 'xlsx', products: Product[] = []) {

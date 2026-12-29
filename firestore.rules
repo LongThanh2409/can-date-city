@@ -25,7 +25,7 @@ service cloud.firestore {
         && request.resource.data.aliases is list
         && request.resource.data.productGroup in ['ambient', 'chilled', 'sterilized-sausage', 'frozen']
         && request.resource.data.packaging is map
-        && request.resource.data.packaging.type in ['carton-only', 'carton-pack', 'carton-bag-pack', 'basket-bag', 'basket-bag-pack', 'box-bag-pack', 'box-pack']
+        && request.resource.data.packaging.type in ['carton-only', 'box-only', 'carton-pack', 'carton-bag-pack', 'basket-bag', 'basket-bag-pack', 'box-bag-pack', 'box-pack']
         && request.resource.data.packaging.note is string
         && request.resource.data.active is bool;
     }

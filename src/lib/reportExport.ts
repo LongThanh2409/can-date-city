@@ -1,6 +1,6 @@
 import type { Content, ContentText, TableCell, TableCellProperties, TDocumentDefinitions } from 'pdfmake/interfaces'
 import { adminNoteRuns, analyzeSaleNote, saleOrderNumbers, type SaleNoteRun } from '../domain/noteEmphasis'
-import { lotQuantityInPacks, packagingSummary, PRODUCT_GROUP_LABELS, quantityBreakdownText } from '../domain/product'
+import { lotQuantity, packagingSummary, PRODUCT_GROUP_LABELS, quantityBreakdownText, type LotQuantity } from '../domain/product'
 import { formatDate } from './date'
 import { HIDDEN_FROM_SALE_LABEL } from '../domain/saleVisibility'
 import type { ComparedProduct, Product } from '../types'
@@ -8,6 +8,8 @@ import type { ComparedProduct, Product } from '../types'
 export type NearDateReportLot = {
   productionDate: string
   quantityPacks: number | null
+  /** Whole cartons or boxes of a product that does not convert to packs; `quantityPacks` is null then. */
+  wholeQuantity?: LotQuantity
   /** The entered units, only when they cannot be converted to packs: "2 rổ + 3 túi". */
   quantityText?: string
   datePercent: number
@@ -189,6 +191,12 @@ function numberText(value: number | null) {
   return value === null ? '—' : new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 }).format(value)
 }
 
+/** Number and unit printed in the quantity column: packs as a small "g", whole cartons and boxes spelled out. */
+function quantityParts(lot: NearDateReportLot) {
+  if (lot.wholeQuantity) return { value: numberText(lot.wholeQuantity.value), unit: ` ${lot.wholeQuantity.unit}`, whole: true }
+  return lot.quantityPacks === null ? null : { value: numberText(lot.quantityPacks), unit: ' g', whole: false }
+}
+
 function reportSegments(report: NearDateReportProduct[]): ReportSegment[] {
   const result: ReportSegment[] = []
   report.forEach((item) => {
@@ -265,7 +273,7 @@ function optimizedPdfCells(printMode: ReportPrintMode, tuning: ReportTuning, aut
     name: (item: NearDateReportProduct, continued: boolean, rowSpan: number) => pdfCell([...(item.hiddenFromSale?[{text:`■ ${HIDDEN_FROM_SALE_LABEL}\n`,bold:true,color:monochrome?'#000000':`#${HIDDEN_INK}`,fontSize:font(6.8)}]:[]),{text:`${item.vietnameseName || item.productName || 'Chưa bổ sung tên'}${continued?' (tiếp)':''}`,bold:emphasized(emphasis,item,'productCode')||emphasized(emphasis,item,'productName'),color:monochrome?'#000000':`#${BRAND}`,fontSize:font(8.8)}],{rowSpan,alignment:'left',fillColor:`#${hiddenFill(item,monochrome)}`,lineHeight,margin:textMargin}),
     isNew: (item: NearDateReportProduct, rowSpan: number) => pdfCell(item.isNewDate?'CÓ':'KHÔNG',{rowSpan,bold:true,color:monochrome?'#000000':`#${BRAND}`,alignment:'center',fontSize:font(7),lineHeight,margin:lotMargin}),
     productionDate: (item: NearDateReportProduct, lot: NearDateReportLot, id?: string) => pdfCell(lot.productionDate?formatDate(lot.productionDate):'—',{id,bold:emphasized(emphasis,item,'productionDate',lot),alignment:'center',fontSize:font(7.5),lineHeight,margin:lotMargin}),
-    quantity: (lot: NearDateReportLot) => pdfCell(pdfQuantity(lot.quantityPacks,font(7.7)),{alignment:'center',lineHeight,margin:lotMargin}),
+    quantity: (lot: NearDateReportLot) => pdfCell(pdfQuantity(lot,font(7.7)),{alignment:'center',lineHeight,margin:lotMargin}),
     datePercent: (item: NearDateReportProduct, lot: NearDateReportLot) => pdfCell(lot.productionDate?`${lot.datePercent}%`:'—',{bold:emphasized(emphasis,item,'datePercent',lot),color:monochrome?'#000000':`#${BRAND}`,alignment:'center',fontSize:font(8.5),lineHeight,margin:lotMargin}),
     note: (item: NearDateReportProduct, rowSpan: number) => pdfCell(pdfNoteRuns(reportNoteRuns(emphasis,item)),{rowSpan,color:monochrome?'#000000':hasNote(item)?'#422006':`#${MUTED}`,alignment:hasNote(item)?'left':'center',fillColor:hasNote(item)&&!monochrome?`#${NOTE_FILL}`:'#FFFFFF',fontSize:font(7.6),lineHeight,margin:textMargin}),
     group: (label: string, rowSpan: number, border?: [boolean,boolean,boolean,boolean], item?: NearDateReportProduct) => pdfCell(label,{rowSpan,border,bold:true,alignment:'center',fillColor:item?`#${hiddenFill(item,monochrome)}`:undefined,fontSize:font(6.5),lineHeight,margin:lotMargin}),
@@ -384,20 +392,20 @@ export function prepareNearDateReport(rows: ComparedProduct[], products: Product
   const prepared = rows.flatMap((row) => {
     if (!row.current) return []
     const product = products.find((item) => item.id === row.productId)
-    const grouped = new Map<string, NearDateReportLot & { quantityText: string }>()
+    const grouped = new Map<string, { productionDate: string; datePercent: number; quantity: LotQuantity | null; quantityText: string }>()
     for (const lot of row.current.lots) {
-      const quantityPacks = product ? lotQuantityInPacks(lot, product) : lot.unit === 'gói' ? lot.quantity : null
+      const quantity = lotQuantity(lot, product)
       const quantityText = quantityBreakdownText(lot)
       const key = `${lot.productionDate}|${lot.datePercent}`
       const existing = grouped.get(key)
       if (existing) {
-        existing.quantityPacks = existing.quantityPacks === null || quantityPacks === null ? null : existing.quantityPacks + quantityPacks
+        existing.quantity = existing.quantity && quantity && existing.quantity.unit === quantity.unit ? { value: existing.quantity.value + quantity.value, unit: quantity.unit } : null
         existing.quantityText += ` + ${quantityText}`
       } else {
-        grouped.set(key, { productionDate: lot.productionDate, quantityPacks, datePercent: lot.datePercent, quantityText })
+        grouped.set(key, { productionDate: lot.productionDate, quantity, datePercent: lot.datePercent, quantityText })
       }
     }
-    const lots = [...grouped.values()].map(({ quantityText, ...lot }): NearDateReportLot => lot.quantityPacks === null ? { ...lot, quantityText } : lot).sort((a, b) => a.productionDate.localeCompare(b.productionDate) || a.datePercent - b.datePercent)
+    const lots = [...grouped.values()].map(({ quantity, quantityText, ...lot }): NearDateReportLot => !quantity ? { ...lot, quantityPacks: null, quantityText } : quantity.unit === 'gói' ? { ...lot, quantityPacks: quantity.value } : { ...lot, quantityPacks: null, wholeQuantity: quantity }).sort((a, b) => a.productionDate.localeCompare(b.productionDate) || a.datePercent - b.datePercent)
     return [{
       productCode: row.productCode,
       productName: row.productName,
@@ -463,15 +471,15 @@ export async function createNearDateWordBlob(report: NearDateReportProduct[], da
   })
   // Word ignores "\n" inside a run, so each line of a Sale note becomes its own run after a break.
   const textRuns = (text: string | SaleNoteRun[], options: { bold?: boolean; color?: string; size: number }) => (typeof text === 'string' ? [{ text, bold: Boolean(options.bold) }] as SaleNoteRun[] : text).flatMap((run) => run.text.split('\n').map((line, index) => new TextRun({ text: line, bold: run.bold, color: run.saleOrder ? SALE_ORDER_INK : options.color, size: options.size, font: 'Arial', break: index ? 1 : undefined })))
-  const quantityParagraph = (value: number | null, options: { size: number; align?: typeof AlignmentType[keyof typeof AlignmentType]; keepNext?: boolean; line?: number }) => new Paragraph({
+  const quantityParagraph = (parts: ReturnType<typeof quantityParts>, options: { size: number; align?: typeof AlignmentType[keyof typeof AlignmentType]; keepNext?: boolean; line?: number }) => new Paragraph({
     alignment: options.align,
     keepNext: options.keepNext,
     spacing: { before:0, after:0, line:options.line ?? 276 },
-    children: value === null
+    children: !parts
       ? [new TextRun({ text:'—', size:options.size, font:'Arial' })]
       : [
-        new TextRun({ text:numberText(value), size:options.size, font:'Arial' }),
-        new TextRun({ text:' g', size:Math.round(options.size*0.8), color:MUTED, font:'Arial' }),
+        new TextRun({ text:parts.value, size:options.size, font:'Arial' }),
+        new TextRun({ text:parts.unit, size:Math.round(options.size*0.8), bold:parts.whole, color:parts.whole ? undefined : MUTED, font:'Arial' }),
       ],
   })
 
@@ -536,7 +544,7 @@ export async function createNearDateWordBlob(report: NearDateReportProduct[], da
         ], optimizedWidths[1], { rowSpan: lots.length, borders: rowBorder, margins: optimizedMargins }))
         rowCells.push(
           cell([optimizedParagraph(lot.productionDate ? formatDate(lot.productionDate) : '—', { bold: emphasized(emphasis,item,'productionDate',lot), size: 14, align: AlignmentType.CENTER, keepNext })], optimizedWidths[2], { borders: rowBorder, margins: optimizedMargins }),
-          cell([quantityParagraph(lot.quantityPacks, { size:optimizedFontSize(15), align:AlignmentType.CENTER, keepNext, line:optimizedLine })], optimizedWidths[3], { borders: rowBorder, margins: optimizedMargins }),
+          cell([quantityParagraph(quantityParts(lot), { size:optimizedFontSize(15), align:AlignmentType.CENTER, keepNext, line:optimizedLine })], optimizedWidths[3], { borders: rowBorder, margins: optimizedMargins }),
           cell([optimizedParagraph(lot.productionDate ? `${lot.datePercent}%` : '—', { bold: emphasized(emphasis,item,'datePercent',lot), color: monochrome ? '000000' : BRAND, size: 17, align: AlignmentType.CENTER, keepNext })], optimizedWidths[4], { borders: rowBorder, margins: optimizedMargins }),
         )
         if (first) rowCells.push(cell([
@@ -583,11 +591,12 @@ function pdfCell(text: Content, options: Omit<Partial<ContentText & TableCellPro
   return { text, margin: [8, 7, 8, 7], ...options } as ContentText & TableCellProperties
 }
 
-function pdfQuantity(value: number | null, fontSize: number): Content {
-  if (value === null) return { text:'—', fontSize }
+function pdfQuantity(lot: NearDateReportLot, fontSize: number): Content {
+  const parts = quantityParts(lot)
+  if (!parts) return { text:'—', fontSize }
   return [
-    { text:numberText(value), fontSize },
-    { text:' g', fontSize:Math.round(fontSize*0.8*10)/10, color:`#${MUTED}` },
+    { text:parts.value, fontSize },
+    { text:parts.unit, fontSize:Math.round(fontSize*0.8*10)/10, ...(parts.whole ? { bold:true } : { color:`#${MUTED}` }) },
   ] as Content
 }
 

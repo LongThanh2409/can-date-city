@@ -1,6 +1,6 @@
 import { daysBetween, formatDate } from '../lib/date'
 import { lotIdentity } from './compare'
-import { lotQuantityInPacks } from './product'
+import { lotQuantity, type LotQuantity } from './product'
 import type { DateRecord, Lot, Product } from '../types'
 
 export interface LotWarning {
@@ -36,9 +36,9 @@ const RATE_MIN_SPAN_SAME_DAY = 5
 const points = (value: number) => String(Math.round(Math.abs(value) * 10) / 10).replace('.', ',')
 const isComplete = (lot: Lot) => Number.isFinite(lot.datePercent) && Number.isFinite(daysBetween(lot.productionDate, lot.productionDate))
 
-function quantityOf(lot: Lot, product?: Pick<Product, 'packaging'>): number | null {
-  const quantity = product ? lotQuantityInPacks(lot, product) : lot.unit === 'gói' ? lot.quantity : null
-  return quantity !== null && Number.isFinite(quantity) ? quantity : null
+function quantityOf(lot: Lot, product?: Pick<Product, 'packaging'>): LotQuantity | null {
+  const quantity = lotQuantity(lot, product)
+  return quantity && Number.isFinite(quantity.value) ? quantity : null
 }
 
 /** Points of % date lost per day, learned only from this product's own saved lots. Undefined when there is too little data. */
@@ -155,10 +155,12 @@ export function lotWarnings({ chatDate, lots, isNewDate, history, product }: Lot
       const staleDays = daysBetween(since, chatDate)
       if (rate * staleDays >= STALE_MIN_EXPECTED_DROP) add(`stale:${lot.lotId}`, `% giữ nguyên ${lot.datePercent}% suốt ${staleDays} ngày, trong khi mã này thường giảm khoảng ${points(rate * staleDays)} điểm. Có thể quên sửa sau khi sao chép.`, lot.lotId)
     }
-    const quantity = quantityOf(lot, product), beforeQuantity = quantityOf(before, product)
-    if (quantity === null || beforeQuantity === null) return
-    if (isNewDate === false && quantity > beforeQuantity) add(`grew:${lot.lotId}`, `Đã chọn "Không có mới" nhưng số lượng tăng từ ${beforeQuantity} lên ${quantity} gói.`, lot.lotId)
-    if (quantity > 0 && beforeQuantity > 0 && Math.max(quantity, beforeQuantity) / Math.min(quantity, beforeQuantity) >= QUANTITY_JUMP_RATIO) add(`jump:${lot.lotId}`, `Số lượng đổi từ ${beforeQuantity} thành ${quantity} gói, gấp từ ${QUANTITY_JUMP_RATIO} lần. Kiểm tra lại số chữ số.`, lot.lotId)
+    const now = quantityOf(lot, product), then = quantityOf(before, product)
+    // 5 cartons and 50 packs are not comparable.
+    if (!now || !then || now.unit !== then.unit) return
+    const quantity = now.value, beforeQuantity = then.value
+    if (isNewDate === false && quantity > beforeQuantity) add(`grew:${lot.lotId}`, `Đã chọn "Không có mới" nhưng số lượng tăng từ ${beforeQuantity} lên ${quantity} ${now.unit}.`, lot.lotId)
+    if (quantity > 0 && beforeQuantity > 0 && Math.max(quantity, beforeQuantity) / Math.min(quantity, beforeQuantity) >= QUANTITY_JUMP_RATIO) add(`jump:${lot.lotId}`, `Số lượng đổi từ ${beforeQuantity} thành ${quantity} ${now.unit}, gấp từ ${QUANTITY_JUMP_RATIO} lần. Kiểm tra lại số chữ số.`, lot.lotId)
   })
 
   // At most one per lot, from most to least specific, so a single typo does not raise a stack of warnings.

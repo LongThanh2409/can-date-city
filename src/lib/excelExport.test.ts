@@ -71,6 +71,18 @@ describe('createNearDateExcelBlob', () => {
     expect(headers((await open(report)).getWorksheet('Cận date')!, 3)).not.toContain('Kho ngoài')
   })
 
+  it('mã chỉ thùng/chỉ hộp vẫn là số kèm đơn vị, tính được tổng', async () => {
+    const lots = [3, 4].map((value, index) => ({ productionDate: `2026-10-0${index + 1}`, quantityPacks: null, wholeQuantity: { value, unit: 'thùng' }, datePercent: 50 }))
+    const workbook = await open([{ ...report[0], lots }, report[1]])
+    const view = workbook.getWorksheet('Cận date')!, data = workbook.getWorksheet('Dữ liệu lọc')!
+    expect([view.getCell('F5').value, view.getCell('F5').numFmt]).toEqual([3, '#,##0" thùng"'])
+    expect([view.getCell('H5').value, view.getCell('H5').numFmt]).toEqual([{ formula: 'SUM(F5:F6)', result: 7 }, '#,##0" thùng"'])
+    expect(headers(data, 1).slice(6, 8)).toEqual(['Số lượng cận date', 'Đơn vị'])
+    expect([data.getCell('G2').value, data.getCell('H2').value]).toEqual([3, 'thùng'])
+    const mixed = await open([{ ...report[0], lots: [lots[0], report[0].lots[0]] }])
+    expect(mixed.getWorksheet('Cận date')!.getCell('H5').value).toBeNull()
+  })
+
   it('giữ số lượng theo đơn vị đã nhập khi mã chưa quy đổi được ra gói', () => {
     const product: Product = { id: 'p', productCode: 'P', productName: '', vietnameseName: '', aliases: [], productGroup: 'chilled', active: true, packaging: { type: 'basket-bag', note: '' } }
     const lot = { productionDate: '2026-10-01', quantity: 2, unit: 'rổ', datePercent: 40 }

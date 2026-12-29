@@ -39,7 +39,7 @@ export interface Product {
 }
 
 export type ProductGroup = 'ambient' | 'chilled' | 'sterilized-sausage' | 'frozen'
-export type PackagingType = 'carton-only' | 'carton-pack' | 'carton-bag-pack' | 'basket-bag' | 'basket-bag-pack' | 'box-bag-pack' | 'box-pack'
+export type PackagingType = 'carton-only' | 'box-only' | 'carton-pack' | 'carton-bag-pack' | 'basket-bag' | 'basket-bag-pack' | 'box-bag-pack' | 'box-pack'
 
 export interface ProductPackaging {
   type: PackagingType

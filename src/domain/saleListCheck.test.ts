@@ -42,6 +42,12 @@ describe('checkSaleList',()=>{
     expect(result.notNearDate.map((item)=>item.code)).toEqual(['SP1'])
   })
 
+  it('ghi đúng đơn vị của mã chỉ hộp',()=>{
+    const lots=[{lotId:'1',productionDate:'2026-09-01',quantity:4,unit:'hộp',quantityBreakdown:{boxes:4},datePercent:35,lotLabel:''}]
+    const result=checkSaleList('SP1',[record({lots})],[product({packaging:{type:'box-only',note:''}})])
+    expect(saleListMessage(result,'2026-11-10')).toContain('4 hộp (NSX 01/09/2026 – 35%)')
+  })
+
   it('soạn tin nhắn gửi Sale',()=>{
     const result=checkSaleList('SP1\nSP2',[record()],products)
     expect(saleListMessage(result,'2026-11-10')).toBe([
